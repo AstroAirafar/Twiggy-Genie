@@ -1,0 +1,8 @@
+{
+  "Bengaluru": { "Desserts": 5, "North Indian": 5, "Street Food": 4, "Chinese": 4, "South Indian": 2 },
+  "Mumbai": { "Healthy": 5, "South Indian": 4, "Biryani": 4, "Seafood": 4, "Street Food": 2, "Chinese": 1 },
+  "Delhi": { "Street Food": 5, "Chinese": 4, "North Indian": 4, "Desserts": 4, "Seafood": 2, "Healthy": 1 },
+  "Hyderabad": { "Biryani": 5, "South Indian": 5, "Seafood": 5, "Healthy": 5 },
+  "Pune": { "Chinese": 5, "North Indian": 5, "Street Food": 4, "Desserts": 4, "South Indian": 2 },
+  "Chennai": { "Biryani": 5, "South Indian": 5, "Healthy": 4, "Seafood": 4, "North Indian": 1, "Chinese": 1 }
+}

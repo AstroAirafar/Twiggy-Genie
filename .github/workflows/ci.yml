@@ -1,0 +1,40 @@
+name: Phase 1 checks
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: twiggy
+          POSTGRES_USER: twiggy
+          POSTGRES_PASSWORD: ci-only
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U twiggy -d twiggy"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://twiggy:ci-only@127.0.0.1:5432/twiggy
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - run: npm run check:mcp
+      - run: npm run check:gemini
+      - name: Check the supplied dataset
+        env:
+          DATASET_PATH: ${{ runner.temp }}/twiggy.zip
+        run: |
+          curl -fsSL --retry 3 https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832421911-twiggy_genie_v1.zip -o "$DATASET_PATH"
+          npm run data:verify
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:browser
