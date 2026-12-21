@@ -6,11 +6,12 @@ import { readConfig, modelId } from '../apps/server/src/config.ts';
 import { openDatabase } from '@twiggy/db';
 
 test('configuration validates URLs and ports without printing credentials', () => {
-  const env = { DATABASE_URL: 'postgresql://user:secret@localhost/db' };
+  const env = { BETTER_AUTH_SECRET: 'a'.repeat(32), DATABASE_URL: 'postgresql://user:secret@localhost/db' };
+  assert.throws(() => readConfig({ ...env, BETTER_AUTH_SECRET: '' }), /BETTER_AUTH_SECRET/);
   assert.equal(readConfig(env).PORT, 3000);
   assert.equal(modelId({ MODEL_ID: 'test-model' }), 'test-model');
   assert.throws(() => readConfig({ ...env, PORT: '65536' }), /PORT/);
-  assert.throws(() => readConfig({ DATABASE_URL: 'https://secret' }), /DATABASE_URL$/);
+  assert.throws(() => readConfig({ ...env, DATABASE_URL: 'https://secret' }), /DATABASE_URL$/);
 });
 
 test('liveness stays up during a database outage and readiness recovers', async t => {

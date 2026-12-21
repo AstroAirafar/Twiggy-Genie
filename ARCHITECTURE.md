@@ -1,42 +1,53 @@
 # Architecture
 
-## Current system
-
 ```mermaid
 flowchart LR
-  Browser["React and TanStack Query"] -->|Development| Vite["Vite proxy"]
-  Vite --> API["Express"]
-  Browser -->|Production| API
-  API -->|Static files| Web["Compiled React app"]
-  API -->|Readiness| Pool["pg pool"]
-  Pool -->|SELECT 1| DB[("PostgreSQL")]
-  Contracts["Shared Zod schemas"] -.-> API
-  Contracts -.-> Browser
-  Archive["External dataset ZIP"] --> Verify["Read-only verifier"]
-  Verify -->|Checks| Cities["City summary in web bundle"]
+  UI["React + TanStack Query"] -->|Development| Vite["Vite proxy"]
+  UI -->|Compiled app| API["Express"]
+  Vite --> API
+  API --> Auth["Better Auth"]
+  API --> Owner["Cookie or bearer resolution"]
+  Auth --> Pool["pg pool"]
+  Owner --> Pool
+  API --> Profiles["Owner-scoped profiles"]
+  Profiles --> Pool
+  Pool --> DB[("PostgreSQL")]
+  ZIP["External v1 archive"] --> Validate["Hash, schemas, IDs, CSV parity"]
+  Validate --> Seed["Transactional import and comparison"]
+  Seed --> DB
+  Contracts["Shared Zod contracts"] -.-> API
+  Contracts -.-> UI
 ```
 
-| Workspace | Responsibility |
+## Runtime
+
+`apps/web` serves the six-city guide and account forms. Vite proxies API calls during development. In a production build `apps/server` serves both the bundle and Express routes on one origin. Same-origin cookies simplify session handling. A server restart affects both surfaces. The city guide uses a small, verified static summary. Catalog records live in PostgreSQL.
+
+`GET /healthz` checks that the process responds. `GET /readyz` runs `SELECT 1` through the bounded pool and returns 503 during database outages. The separate `db:verify` command checks catalog readiness. `packages/contracts` validates status, input, profile, identity and token payloads. `scripts/resources.ts` loads optional external configuration without putting credentials in the web bundle.
+
+## Data model
+
+| Table | Responsibility |
 |---|---|
-| `apps/web` | City selection, static cuisine counts, service status and retry controls |
-| `apps/server` | Configuration validation, HTTP endpoints, production assets and shutdown |
-| `packages/contracts` | Runtime validation of the status responses on both sides |
-| `packages/db` | Bounded PostgreSQL pool and connectivity probe |
+| `schema_migrations` | Applied SQL filenames, SHA-256 checksums and timestamps |
+| `user`, `account`, `session`, `verification` | Better Auth user, linked credential and session rows, and its standard verification store |
+| `identities` | UUID owner for each browser or evaluation user. A browser owner references one unique auth user. Evaluation owners have no login. |
+| `profiles` | Zero or one profile per owner, including a version, location source, diet, allergen array and nullable budget |
+| `bearer_tokens` | Indexed token digest linked to one owner |
+| `restaurants`, `dishes` | Text source IDs, one restaurant to many dishes, indexed by city and cuisine or restaurant and dish ID |
 
-Vite proxies same-origin requests during development. In production one Express process serves both the web bundle and the API. This simplifies routing and future session cookies, although both surfaces share one process and restart together.
+`packages/db` applies ordered SQL in a transaction under a PostgreSQL advisory lock. Checksums normalize line endings and reject edited history. Add another numbered migration for schema changes. The initial auth schema matches Better Auth 1.7.31. Tests check its migration plan for drift.
 
-`GET /healthz` returns 200 when Express can respond. `GET /readyz` queries PostgreSQL and returns 200 when connected or 503 on failure. The UI can retry without exposing a connection string. Unknown routes return a JSON 404.
+The importer validates the original archive before a transaction upserts restaurants and then dishes by ID. It compares ordered rows against both JSON arrays before commit. A mismatch rolls the import back. No catalog deletion occurs. Dish names can repeat. Zero spice, allergen order, closed restaurants and untrusted descriptions remain intact. The 40 intents stay outside the app for future evaluation.
 
-## Configuration and verification
+## Identity and profile flow
 
-The application reads environment variables. `scripts/resources.ts` optionally loads a local environment file from an external directory. The browser receives only the status responses and static city totals. `scripts/verify-data.ts` compares the totals with the original dataset, validates CSV and JSON equivalence and checks sample intent shapes from `evals/`. The archive is unnecessary at application runtime.
+1. Express routes `/api/auth/*` to [Better Auth](https://better-auth.com/docs/integrations/express) before JSON parsing. Better Auth handles password hashing, persisted sessions and cookie verification. A database trigger creates the browser owner with the user.
+2. `GET /api/session` restores a signed-in user or returns null. `GET /api/me` requires authentication. TanStack Query holds account state in memory and clears it on logout.
+3. `POST /api/eval/token` inserts a fresh evaluation owner, profile and token digest in one transaction. A cryptographically random 32-byte token is returned once. Only its SHA-256 digest is stored. Evaluation tokens persist until their row or owner is removed.
+4. When an Authorization header is present the server checks it against evaluation identities. Invalid credentials fail even alongside a valid cookie. Otherwise the verified session determines the browser owner. Profile queries take that owner from the server. Clients cannot select an owner in a profile payload.
+5. `PUT /api/profile` replaces the authenticated profile and increments its version. Without a coordinate pair it uses the mean latitude and longitude of all restaurants in the chosen city and marks the estimate. No address is sent to a geocoding service. An unset budget stays null.
 
-The MCP and Gemini probes run separately from the main server. The MCP check exercises a real local SDK client and server. The default Gemini check exercises SDK serialization and stream decoding against a local fixture. Provider access and production ordering require separate verification.
+## Subsequent boundaries
 
-## Data model and planned boundaries
-
-Phase 1 creates no application tables. The static guide groups restaurant counts by city and cuisine. It uses the verified relationship of 25 dishes per restaurant.
-
-The planned catalog preserves restaurant and dish IDs in a one-to-many relationship. Profiles, carts and orders will have explicit owners. A cart line will reference a dish ID, while a placed order will retain a priced snapshot. A preview will reference one owner and one basket version. PostgreSQL transactions will support single-use confirmation and durable order status changes.
-
-The web agent and independent MCP clients will reach the same commerce functions through authenticated Streamable HTTP. This keeps pricing and ordering rules consistent across clients. The extra transport step makes end-to-end interoperability testable.
+Use the same owner UUID for carts, order history, conversations and memory. Future checkout previews can reference the profile version to detect changes. Future MCP requests can reuse `resolveBearer` on each call. The application currently exposes no ordering tools. The MCP transport and offline Gemini diagnostics are separate from the application and exercise no commerce logic.

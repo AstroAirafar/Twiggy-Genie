@@ -1,4 +1,4 @@
-name: Phase 1 checks
+name: Twiggy Genie checks
 on: [push, pull_request]
 permissions:
   contents: read
@@ -26,15 +26,13 @@ jobs:
           node-version-file: .node-version
           cache: npm
       - run: npm ci
-      - run: npm run build
-      - run: npm test
-      - run: npm run check:mcp
-      - run: npm run check:gemini
-      - name: Check the supplied dataset
-        env:
-          DATASET_PATH: ${{ runner.temp }}/twiggy.zip
+      - name: Prepare disposable credentials and the original archive
         run: |
-          curl -fsSL --retry 3 https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832421911-twiggy_genie_v1.zip -o "$DATASET_PATH"
-          npm run data:verify
+          echo "BETTER_AUTH_SECRET=$(openssl rand -hex 48)" >> "$GITHUB_ENV"
+          echo "DATASET_PATH=$RUNNER_TEMP/twiggy.zip" >> "$GITHUB_ENV"
+          curl -fsSL --retry 3 https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832421911-twiggy_genie_v1.zip -o "$RUNNER_TEMP/twiggy.zip"
       - run: npx playwright install --with-deps chromium
+      - run: npm run verify
       - run: npm run test:browser
+        env:
+          TEST_MODE: dev

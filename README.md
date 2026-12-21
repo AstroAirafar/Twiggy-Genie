@@ -1,41 +1,55 @@
 # Twiggy Genie
 
-A six-city food guide built with React, Express and PostgreSQL. Choose a city to see the cuisine breakdown, or open the status dialog to check API and database connectivity.
+A six-city food guide with a PostgreSQL catalog, email and password accounts, personal delivery and food preferences, and independent evaluation identities. Ordering, the application MCP endpoint and Genie conversations are planned.
 
-## Setup
+## Run locally
 
-Use Node.js 26.13.0, npm 11 and a running PostgreSQL database. Run commands from the repository root. In PowerShell, `npm.cmd` also works when script execution is restricted.
+Use Node.js 26.13.0, npm 11 and PostgreSQL 18. Run commands from the repository root. PowerShell users can substitute `npm.cmd` for `npm`.
 
-1. Install all four workspaces with `npm ci`.
-2. Set `DATABASE_URL` to a PostgreSQL connection string in the shell or hosting environment. The current build needs only permission to connect and run `SELECT 1`. No migrations or seed are required.
-3. Run `npm run dev` and open [the development app](http://127.0.0.1:5173). The API listens on port 3000 by default. Stop with Ctrl+C.
-4. For production, run `npm run build` followed by `npm start`. Express serves the [compiled app](http://127.0.0.1:3000) and API together.
+1. Run `npm ci`. Use a database where the application can create tables, types, indexes, a function and a trigger.
+2. Set `DATABASE_URL` and a private `BETTER_AUTH_SECRET` of at least 32 characters. See [.env.example](.env.example) for a generation command. Keep the same secret across restarts.
+3. Set `DATASET_PATH` to the [original v1 ZIP](https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832421911-twiggy_genie_v1.zip). The default is `Dataset/1797832421911-twiggy_genie_v1.zip` under the external resources directory.
+4. Run `npm run db:migrate`, `npm run db:seed` and `npm run db:verify`. Repeating these commands preserves user data.
+5. Start `npm run dev` and open [the development app](http://127.0.0.1:5173). For a compiled build, stop development, run `npm run build` and then `npm start`. Express serves the [web app and API](http://127.0.0.1:3000) together.
 
-See [.env.example](.env.example) for settings. Environment variables take precedence. An optional external `.env` can live in `Local/environment` under the directory specified by `TWIGGY_RESOURCES` (default `../Resources`). A standalone checkout works with shell variables alone. `HOST` defaults to `127.0.0.1`, `PORT` to 3000 and `MODEL_ID` to `gemini-3.5-flash-lite`. Keep credentials outside version control.
+Shell variables take precedence. An optional external file can live at `Local/environment/.env` under `TWIGGY_RESOURCES` (default `../Resources`). The app runs with shell variables alone. `HOST` and `PORT` default to `127.0.0.1` and `3000`. For an HTTPS host set `BETTER_AUTH_URL` to the public origin. The archive is only needed for seeding, verification and tests.
+
+## Try an account
+
+Choose **Sign up** with a disposable email and a password of at least eight characters. There are no shared logins. Save a city, address, diet, allergens and optional rupee budget. Supply both coordinates, use browser location or leave both blank for a labelled city estimate. Open **My profile** to edit. Refresh, log out and log in to check persistence.
+
+## Evaluation contract
+
+Send `POST /api/eval/token` without cookies. Every successful call creates a new identity and returns exactly `{"token":"..."}`. Use the token as a bearer credential on `GET /api/me` to inspect the profile. Each token is private.
+
+```powershell
+$base = 'http://127.0.0.1:3000'
+$body = '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+$result = Invoke-RestMethod -Method Post -Uri "$base/api/eval/token" -ContentType 'application/json' -Body $body
+Invoke-RestMethod -Uri "$base/api/me" -Headers @{Authorization = "Bearer $($result.token)"}
+```
+
+Supported diets are `veg`, `jain`, `eggetarian` and `nonveg`. Supply one of the six catalog cities and an allergen array, which may be empty. Omitted budgets remain unset. `GET /api/profile` and `PUT /api/profile` read and replace only the authenticated profile. The bearer resolver is ready to reuse when `/mcp` is implemented.
 
 ## Verification
 
 | Command | Scope |
 |---|---|
+| `npm run verify` | Build, migrate, verify sources, seed, compare, backend tests, offline probes and production browser tests |
 | `npm run typecheck` | Strict TypeScript checks |
-| `npm test` | Configuration, HTTP responses, simulated database failure and real connectivity |
-| `npm run data:verify` | All six source files, CSV parity, original IDs, menu relationships and city totals |
-| `npm run check:mcp` | Local Streamable HTTP discovery and typed ping |
-| `npm run check:gemini` | Offline tool declaration and simulated response stream |
-| `npm run test:browser` | Production desktop and mobile flows after building. Set `TEST_MODE=dev` for development. |
+| `npm run data:verify` | ZIP digest, JSON and CSV parity, IDs, menus, city totals and 40 original sample intents |
+| `npm run db:verify` | Every restaurant and dish field in PostgreSQL against the source JSON |
+| `npm test` | Fresh database, migrations, seeding, authentication, ownership, profiles, evaluation and health checks |
+| `npm run test:browser` | Built app in desktop, tablet and mobile viewports. Set `TEST_MODE=dev` for Vite. |
+| `npm run test:restart` | Optional Windows check for the managed local preview on port 4173. Briefly restarts the sibling local PostgreSQL installation. |
+| `npm run check:mcp` | Separate local Streamable HTTP discovery and typed ping |
+| `npm run check:gemini` | Offline function declaration and simulated stream with the Gemini SDK |
 
-For dataset verification, set `DATASET_PATH` to the [original v1 ZIP](https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832421911-twiggy_genie_v1.zip). Otherwise the verifier looks under `Dataset` in the external resource directory. It checks 120 restaurants, 3,000 dishes and 40 sample intents without writing to PostgreSQL.
-
-Browser tests use Edge on Windows and Chromium elsewhere. On Linux, run `npx playwright install --with-deps chromium` first. Keep ports 3100 and 5173 free during browser tests. CI supplies PostgreSQL, downloads the archive into temporary storage and runs the same checks.
-
-## Feature status
-
-The city preview, service status and database check are available. Accounts, ordering, authenticated MCP and chat are pending. There are no test logins, evaluation tokens or measured ordering results yet.
-
-To inspect the standalone transport diagnostic, run `npm run check:mcp -- --serve`, connect MCP Inspector to the printed Streamable HTTP URL and call `ping`. The diagnostic has no commerce data. The application routes `POST /api/eval/token` and `/mcp` are reserved for later implementation. The offline Gemini check needs no key. The optional `--live` probe requires an authorized `GEMINI_API_KEY`.
+Use a local test role with `CREATEDB` for backend and browser tests. Both suites create and drop their own randomly named databases. Use Edge on Windows or install Chromium elsewhere with `npx playwright install --with-deps chromium`. Keep port 3100 free for production tests and 3000 and 5173 for development. CI supplies PostgreSQL, a disposable secret and the archive. The optional MCP Inspector diagnostic is `npm run check:mcp -- --serve`. The optional live Gemini probe needs an authorized `GEMINI_API_KEY`.
 
 ## AI usage log
 
-On 22 December 2026, Codex assisted with the TypeScript foundation, original SVG illustrations, dependency checks, automated tests, documentation and workspace reorganization. Verification covered a clean install, production build, local PostgreSQL, desktop and mobile flows and offline compatibility checks.
+- 22 December 2026, Phase 1. Codex assisted with workspace setup, illustrations, dependency checks, tests, documentation and resource separation.
+- 22 December 2026, Phase 2. Codex assisted with migrations, catalog comparison, Better Auth, user profiles, token resolution, UI and local verification. The Gemini check used an offline fixture. Ordering evaluations remain pending.
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for component boundaries and data flow.
+See [Architecture](ARCHITECTURE.md) for data flow and trade-offs.

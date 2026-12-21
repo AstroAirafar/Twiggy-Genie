@@ -18,10 +18,15 @@
     "build": "npm run typecheck && npm run build -w @twiggy/web && vite build --ssr apps/server/src/main.ts --outDir dist",
     "start": "node --import ./scripts/resources.ts dist/main.js --production",
     "test": "node --import ./scripts/resources.ts --test \"tests/*.test.ts\"",
+    "db:migrate": "node --import ./scripts/resources.ts scripts/database.ts migrate",
+    "db:seed": "node --import ./scripts/resources.ts scripts/database.ts seed",
+    "db:verify": "node --import ./scripts/resources.ts scripts/database.ts verify",
+    "verify": "npm run build && npm run db:migrate && npm run data:verify && npm run db:seed && npm run db:verify && npm test && npm run check:mcp && npm run check:gemini && npm run test:browser",
     "data:verify": "node scripts/verify-data.ts",
     "check:gemini": "node --import ./scripts/resources.ts scripts/check-gemini.ts",
     "check:mcp": "node scripts/check-mcp.ts",
-    "test:browser": "playwright test"
+    "test:restart": "node --import ./scripts/resources.ts --test tests/restart.ts",
+    "test:browser": "node --import ./scripts/resources.ts tests/browser-runner.ts"
   },
   "devDependencies": {
     "@playwright/test": "1.66.1",

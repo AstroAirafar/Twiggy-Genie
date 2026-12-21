@@ -1,7 +1,7 @@
-import express from 'express';
+import express, { type Router } from 'express';
 import { health, readiness } from '@twiggy/contracts';
 
-export function createApp(ping: () => Promise<void>, webRoot?: string) {
+export function createApp(ping: () => Promise<void>, api?: Router, webRoot?: string) {
   const app = express();
   app.disable('x-powered-by');
 
@@ -20,6 +20,7 @@ export function createApp(ping: () => Promise<void>, webRoot?: string) {
     res.json(readiness.parse({ status: 'ready', database: 'connected' }));
   });
 
+  if (api) app.use('/api', api);
   if (webRoot) app.use(express.static(webRoot));
   app.use((_req, res) => {
     res.status(404).json({ error: 'Not found' });

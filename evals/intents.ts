@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { evaluationProfile } from '@twiggy/contracts';
 
 const expectation = z.strictObject({
   diet_ok: z.boolean().optional(),
@@ -13,12 +14,7 @@ const expectation = z.strictObject({
 
 export const sampleIntents = z.array(z.strictObject({
   id: z.number().int(),
-  profile: z.strictObject({
-    diet: z.enum(['veg', 'jain', 'nonveg', 'eggetarian']),
-    city: z.string(),
-    allergens: z.array(z.string()),
-    budget: z.number().int().optional(),
-  }),
+  profile: evaluationProfile.extend({ budget: z.int().optional() }),
   text: z.string().min(1),
   expect: expectation,
 }));

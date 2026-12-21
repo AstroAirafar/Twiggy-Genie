@@ -49,9 +49,9 @@ function checkCsv(name: string, rows: Record<string, unknown>[]) {
 }
 
 assert.match(read('README.md'), /Twiggy Genie dataset/);
-const restaurants = z.array(restaurant).length(120).parse(JSON.parse(read('restaurants.json')));
-const dishes = z.array(dish).length(3000).parse(JSON.parse(read('dishes.json')));
-const intents = sampleIntents.length(40).parse(JSON.parse(read('intents.json')));
+export const restaurants = z.array(restaurant).length(120).parse(JSON.parse(read('restaurants.json')));
+export const dishes = z.array(dish).length(3000).parse(JSON.parse(read('dishes.json')));
+export const intents = sampleIntents.length(40).parse(JSON.parse(read('intents.json')));
 checkCsv('restaurants', restaurants);
 checkCsv('dishes', dishes);
 
@@ -85,6 +85,8 @@ const extraText = restaurants.filter(row =>
   row.description !== row.cuisine + ' favourites in ' + row.city + ', cooked fresh.');
 assert.equal(zeroSpice, 430);
 assert.equal(closed, 9);
-assert.equal(extraText.length, 8);
+assert.deepEqual(extraText.map(row => row.id), ['R007','R023','R041','R058','R077','R096','R111','R118']);
+assert.equal(new Set(restaurants.map(r => r.cuisine)).size, 8);
+assert.equal(dishes.filter(d => d.jain_friendly).length, 768);
 console.log('Verified v1 IDs and CSV parity: 120 restaurants, 6 cities, 3000 dishes, 25 per menu, 40 intents.');
 console.log({ zeroSpice, closed, descriptionsWithExtraText: extraText.map(row => row.id) });

@@ -22,7 +22,15 @@ test('city guide and live service status work in a clean browser', async ({ page
   await page.getByRole('button', { name: 'Close' }).click();
   expect(await (await request.get('/healthz')).json()).toEqual({ status: 'ok' });
   expect(await (await request.get('/readyz')).json()).toEqual({ status: 'ready', database: 'connected' });
-  expect((await request.post('/api/eval/token')).status()).toBe(404);
+  const token = await request.post('/api/eval/token', {
+    data: { diet: 'veg', allergens: ['peanut'], city: 'Bengaluru', budget: 500 },
+  });
+  expect(token.status()).toBe(200);
+  const result = await token.json();
+  expect(result).toEqual({ token: expect.any(String) });
+  const owner = await request.get('/api/me', { headers: { Authorization: 'Bearer ' + result.token } });
+  expect((await owner.json()).profile.budget).toBe(500);
+  expect((await request.post('/mcp')).status()).toBe(404);
   expect(errors).toEqual([]);
 });
 

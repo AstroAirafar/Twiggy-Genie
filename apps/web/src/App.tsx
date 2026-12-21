@@ -1,4 +1,7 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { AuthForm } from './AuthForm.tsx';
+import { ProfilePage } from './Profile.tsx';
+import { useAccount } from './account.ts';
 import cities from './cities.json' with { type: 'json' };
 import { Landmark } from './Landmark.tsx';
 import { Status } from './Status.tsx';
@@ -7,6 +10,24 @@ const names = Object.keys(cities) as (keyof typeof cities)[];
 
 export function App() {
   const [index, select] = useState(0);
+  const { state, logout, update } = useAccount();
+  const account = state.data;
+  const [route, setRoute] = useState(location.hash);
+  const [saved, setSaved] = useState(false);
+  useEffect(() => {
+    const navigate = () => {
+      setRoute(location.hash);
+      window.scrollTo(0, 0);
+      if (location.hash !== '#profile') setSaved(false);
+    };
+    window.addEventListener('hashchange', navigate);
+    return () => window.removeEventListener('hashchange', navigate);
+  }, []);
+  const accountPage = ['#profile', '#edit', '#login', '#signup'].includes(route);
+  useEffect(() => {
+    document.title = 'Twiggy Genie · ' + (accountPage ? 'Account' : 'City guide');
+    document.querySelector('main')?.focus({ preventScroll: true });
+  }, [route, accountPage]);
   const guide = useRef<HTMLDialogElement>(null);
   const city = names[index]!;
   const cuisines = Object.entries(cities[city]);
@@ -15,39 +36,81 @@ export function App() {
   return (
     <div className="page">
       <header>
-        <div className="brand"><img src="/genie.svg" alt="" />Twiggy Genie</div>
+        <a className="brand" href="#"><img src="/genie.svg" alt="" />Twiggy Genie</a>
         <Status />
-      </header>
-      <main>
-        <section className="hero" aria-labelledby="city">
-          <div className="copy">
-            <div className="label"><span aria-hidden="true">✦</span> City spotlight</div>
-            <div aria-live="polite">
-              <h1 id="city">A taste of<br /><em>{city}.</em></h1>
-              <p className="stats">{venues} restaurants <b>·</b> {venues * 25} dishes <b>·</b> {cuisines.length} cuisines</p>
-            </div>
-            <button className="primary" onClick={() => guide.current?.showModal()}>
-              Explore cuisines <span aria-hidden="true">↗</span>
-            </button>
-          </div>
-          <img className="art" src="/thali.svg" alt="" />
-        </section>
-        <section className="picker" aria-labelledby="choose">
-          <div className="section-head">
-            <h2 id="choose">Choose a city</h2>
-            <div className="arrows">
-              <button aria-label="Previous city" onClick={() => select((index + names.length - 1) % names.length)}>←</button>
-              <button aria-label="Next city" onClick={() => select((index + 1) % names.length)}>→</button>
-            </div>
-          </div>
-          <div className="cities">
-            {names.map((name, i) => (
-              <button key={name} aria-pressed={i === index} onClick={() => select(i)}>
-                <Landmark city={name} />{name}
+        <nav aria-label="Account">
+          {state.isPending ? <span>Checking session…</span> : state.isError ? (
+            <button onClick={() => void state.refetch()}>Retry sign-in check</button>
+          ) : account ? (
+            <>
+              <a href="#profile" className="pill">My profile</a>
+              <button disabled={logout.isPending} onClick={() => logout.mutate()}>
+                {logout.isPending ? 'Logging out…' : 'Log out'}
               </button>
-            ))}
-          </div>
-        </section>
+            </>
+          ) : (
+            <><a href="#login">Log in</a><a href="#signup" className="pill">Sign up</a></>
+          )}
+        </nav>
+      </header>
+      {logout.error && <p role="alert">{logout.error.message}</p>}
+      {state.isError && <p role="alert">Could not load your account. Check the connection and retry.</p>}
+      <main tabIndex={-1}>
+        {accountPage ? (
+          <>
+            <a className="back" href="#">← City guide</a>
+            {saved && account && <p role="status" className="success">✓ Profile saved</p>}
+            {state.isPending ? <p role="status">Loading account…</p> : state.isError ? null : account ? (
+              <ProfilePage key={account.id + route + (account.profile?.version ?? 0)}
+                account={account} editing={route === '#edit'} initialCity={city}
+                onSave={async profile => {
+                  await update({ ...account, profile });
+                  select(names.indexOf(profile.city));
+                  setSaved(true);
+                  location.hash = 'profile';
+                  window.scrollTo(0, 0);
+                }} />
+            ) : (
+              <AuthForm key={route} register={route === '#signup'} onSuccess={async next => {
+                await update(next);
+                if (next.profile) select(names.indexOf(next.profile.city));
+                location.hash = 'profile';
+              }} />
+            )}
+          </>
+        ) : (
+          <>
+            <section className="hero" aria-labelledby="city">
+              <div className="copy">
+                <div className="label"><span aria-hidden="true">✦</span> City spotlight</div>
+                <div aria-live="polite">
+                  <h1 id="city">A taste of<br /><em>{city}.</em></h1>
+                  <p className="stats">{venues} restaurants <b>·</b> {venues * 25} dishes <b>·</b> {cuisines.length} cuisines</p>
+                </div>
+                <button className="primary" onClick={() => guide.current?.showModal()}>
+                  Explore cuisines <span aria-hidden="true">↗</span>
+                </button>
+              </div>
+              <img className="art" src="/thali.svg" alt="" />
+            </section>
+            <section className="picker" aria-labelledby="choose">
+              <div className="section-head">
+                <h2 id="choose">Choose a city</h2>
+                <div className="arrows">
+                  <button aria-label="Previous city" onClick={() => select((index + names.length - 1) % names.length)}>←</button>
+                  <button aria-label="Next city" onClick={() => select((index + 1) % names.length)}>→</button>
+                </div>
+              </div>
+              <div className="cities">
+                {names.map((name, i) => (
+                  <button key={name} aria-pressed={i === index} onClick={() => select(i)}>
+                    <Landmark city={name} />{name}
+                  </button>
+                ))}
+              </div>
+            </section>
+          </>
+        )}
       </main>
       <footer>City guide preview <span>·</span> Ordering is coming soon</footer>
       <dialog ref={guide} aria-labelledby="cuisine-title">
