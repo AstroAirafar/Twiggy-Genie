@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Tracking, useTracking } from './tracking.ts';
 import { Genie } from './genie/Genie.tsx';
 import { Food } from './Food.tsx';
 import { AuthForm } from './AuthForm.tsx';
@@ -14,6 +15,7 @@ export function App() {
   const [index, select] = useState(0);
   const { state, logout, update } = useAccount();
   const account = state.data;
+  const live = useTracking(account?.profile && !state.isError ? account.id : undefined);
   const [route, setRoute] = useState(location.hash);
   const [saved, setSaved] = useState(false);
   useEffect(() => {
@@ -62,6 +64,7 @@ export function App() {
       </header>
       {logout.error && <p role="alert">{logout.error.message}</p>}
       {state.isError && <p role="alert">Could not load your account. Check the connection and retry.</p>}
+      <Tracking.Provider value={live}>
       <main tabIndex={-1}>
         {chatting ? <Genie key={account.id + account.profile!.version} account={account} /> : accountPage ? (
           <>
@@ -124,6 +127,7 @@ export function App() {
           </>
         )}
       </main>
+      </Tracking.Provider>
       {!chatting && <footer>Twiggy Genie <span>·</span> Simulated orders and delivery</footer>}
       <dialog ref={guide} aria-labelledby="cuisine-title">
         <button className="close" aria-label="Close" onClick={() => guide.current?.close()}>×</button>

@@ -67,11 +67,12 @@ export function operations(client: ToolClient, state: State, turn: Turn, send: S
     return { order_id: order.order_id, status: order.status, total: order.total, eta: order.eta_minutes };
   }
   return {
-    async search(args: Args) {
+    async search(args: Args, include?: (row: Choice) => boolean, cuisine?: string) {
       const rows = await execute('search_restaurants', args, data => restaurantResults.parse(data)
         .restaurants.flatMap(({ restaurant, dishes }) => dishes.map(dish => ({ restaurant, dish }))),
       rows => rows.length + ' matching dishes');
-      const sorted = rows.sort((a,b) => b.dish.rating - a.dish.rating || a.dish.price - b.dish.price);
+      const sorted = (include ? rows.filter(include) : rows).sort((a,b) =>
+        Number(b.restaurant.cuisine === cuisine) - Number(a.restaurant.cuisine === cuisine) || b.dish.rating - a.dish.rating || a.dish.price - b.dish.price);
       return show(sorted.slice(0,8));
     },
     async menu(args: Args, display = true) {

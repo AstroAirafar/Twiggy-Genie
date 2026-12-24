@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { Action, Choice, Order, Review, Thread, Trace } from '@twiggy/contracts/genie';
+import type { Action, Choice, Order, Suggestion, Review, Thread, Trace } from '@twiggy/contracts/genie';
 import { Icon, BagArt } from './Icons.tsx';
 
 export type Act = (action: Action) => void;
@@ -77,18 +77,57 @@ export function Confirmation({ review, act }: { review: Review; act: Act }) {
   </section>;
 }
 
+export const stages = ['PLACED','ACCEPTED','PREPARING','OUT_FOR_DELIVERY','DELIVERED'] as const;
+export const statusTitle = {
+  PLACED:'Order placed', ACCEPTED:'Restaurant accepted', PREPARING:'Preparing your food',
+  OUT_FOR_DELIVERY:'Out for delivery', DELIVERED:'Order delivered', CANCELLED:'Order cancelled',
+};
+export function Timeline({ order, summary = 'Order timeline' }: { order:Order; summary?:string }) {
+  const cancelled = order.status === 'CANCELLED';
+  return <div className="progress">
+    <div className={'segments'+(cancelled ? ' stopped' : '')} aria-hidden="true">
+      {stages.map(stage => <span key={stage} className={order.events.some(e => e.status === stage) ? 'reached' : ''} />)}
+    </div>
+    <details><summary>{summary}</summary>
+      {order.events.map(e => <div className="stage" key={e.id}>
+        <span>{statusTitle[e.status]}</span>
+        <time dateTime={e.occurred_at}>{new Date(e.occurred_at).toLocaleTimeString('en-IN')}</time>
+      </div>)}
+    </details>
+  </div>;
+}
+
+export function Suggestions({ cards,act,active }: { cards:Suggestion[]; act:Act; active:boolean }) {
+  return <div className="remember">{cards.map((card,index) => {
+    const total = card.items.reduce((n,item) => n+(item.price ?? 0)*item.quantity,0);
+    return <article key={index}>
+      <small>Delivered {new Date(card.delivered).toLocaleDateString('en-IN',{day:'numeric',month:'short'})}
+        {' · '}{card.count === 1 ? 'Ordered once' : 'Ordered '+card.count+' times'}</small>
+      {card.items.map(item => <div className="bill-row" key={item.dish_id}>
+        <div><b>{item.quantity} × {item.name}</b><small>{item.venue} · {item.dish_id}</small></div>
+        {item.price && <strong>{money(item.price*item.quantity)}</strong>}
+      </div>)}
+      {card.reason ? <p className="warn">{card.reason}</p> : <div className="dish-foot">
+        <small>{active ? 'Now' : 'At review'} · {money(total)} · {Math.max(...card.items.map(i => i.eta ?? 0))} min</small>
+        {active && <button className="g-action" onClick={() => act({kind:'recall',index})}>
+          {card.merge ? 'Add to cart' : 'Order again'}</button>}
+      </div>}
+    </article>;
+  })}</div>;
+}
+
 export function Receipt({ order, act, active }: { order: Order; act: Act; active: boolean }) {
   const final = ['CANCELLED','DELIVERED'].includes(order.status);
-  return <section className="review-card receipt">
-    <small>Order #{order.order_id.slice(0,8)} · {new Date(order.placed_at).toLocaleString('en-IN')}</small>
-    <h3>Order {readable(order.status.toLowerCase())} · {money(order.total)}</h3>
+  return <section className={'review-card receipt'+(order.status === 'CANCELLED' ? ' cancelled' : '')}
+    data-status={order.status}>
+    <small>Receipt #{order.order_id.slice(0,8)} · {new Date(order.placed_at).toLocaleString('en-IN')}</small>
+    <h3 aria-live="polite">{statusTitle[order.status]} · {money(order.total)}</h3>
     {order.items.map(i => <p key={i.line_id}>{i.quantity} × {i.dish_name} · {i.restaurant_name}</p>)}
-    <small>{order.destination.city} · {order.eta_minutes} min estimate</small>
-    <details><summary>Order timeline</summary>{order.events.map(e => <p key={e.id}>
-      {readable(e.status)} · {new Date(e.occurred_at).toLocaleTimeString()}</p>)}</details>
+    <small>{order.destination.city} · {order.eta_minutes} min estimated at checkout</small>
+    <Timeline order={order} />
     {active && !final && <div className="g-buttons">
-      <button className="g-action" onClick={() => act({kind:'track'})}>Track order</button>
-      <button onClick={() => act({kind:'cancel'})}>Cancel order</button></div>}
+      <button className="g-action" onClick={() => act({kind:'track',order_id:order.order_id})}>Track order</button>
+      <button onClick={() => act({kind:'cancel',order_id:order.order_id})}>Cancel order</button></div>}
   </section>;
 }
 

@@ -1,3 +1,5 @@
+import { aboutMeals, remember } from './memory.ts';
+import type { Meal } from '../commerce/preferences.ts';
 import { ZodError } from 'zod';
 import type { Profile } from '@twiggy/contracts';
 import type { Action, Turn } from '@twiggy/contracts/genie';
@@ -20,6 +22,7 @@ export function label(action: Action) {
     case 'preview': return 'Review my order';
     case 'edit': return 'Edit my cart';
     case 'refresh': return 'Refresh cart';
+    case 'recall': return 'Order again · option ' + (action.index+1);
     case 'track': return 'Track my order';
     case 'cancel': return 'Cancel my order';
   }
@@ -41,11 +44,12 @@ async function milder(intent: Intent, op: Operations, state: State) {
 }
 
 type Params = {
+  meals?: () => Promise<Meal[]>;
   state: State; profile: Profile; action: Action; history: Turn[]; client: ToolClient;
   provider: Provider; emit: Send; disconnected: () => boolean;
 };
 
-export async function runTurn({ state, action, history, client, profile, provider, emit, disconnected }: Params) {
+export async function runTurn({ meals, state, action, history, client, profile, provider, emit, disconnected }: Params) {
   const start = performance.now();
   const elapsed = () => Math.round(performance.now() - start);
   const metrics = measure(provider.model);
@@ -114,8 +118,9 @@ export async function runTurn({ state, action, history, client, profile, provide
         await op.preview();
         return 'Check the items and destination. Should I place this order?';
       case 'track': case 'cancel': {
-        if (!state.current) return 'Which order would you like to check?';
-        const result = await op.order(action.kind === 'cancel',state.current.order_id);
+        const orderId = action.order_id ?? state.current?.order_id;
+        if (!orderId) return 'Which order would you like to check?';
+        const result = await op.order(action.kind === 'cancel',orderId);
         return 'Your order is ' + result.status.replaceAll('_',' ').toLowerCase() + '.';
       }
       case 'add': case 'replace': case 'set': case 'remove': {
@@ -226,6 +231,7 @@ export async function runTurn({ state, action, history, client, profile, provide
           return op.order(name === 'cancel_order',id);
         }
         case 'add_to_cart': {
+          if (args.action === 'meal' || args.items) return { error: 'Use a single selected dish.' };
           if (previewed) return { error: 'Wait for the user to review the cart.' };
           let edit = args;
           if (swap) {
@@ -323,9 +329,15 @@ export async function runTurn({ state, action, history, client, profile, provide
   send({ type: 'started' });
   try {
     if (!state.cart || state.cart.profile_version !== profile.version) await op.cart();
-    const response = await direct();
-    if (response) say(response);
-    else if (spoken) say(await converse() ?? '');
+    if (action.kind === 'recall' || (spoken && !declined && aboutMeals(message,
+        pending || state.overrun ? undefined : state.recall))) {
+      say(await remember({ action,state,turn,op,provider,history:await meals?.() ?? [],disconnected }));
+    } else {
+      delete state.recall;
+      const response = await direct();
+      if (response) say(response);
+      else if (spoken) say(await converse() ?? '');
+    }
     state.question = turn.text.trim().endsWith('?') ? turn.text : undefined;
   } catch (err) {
     const code = err instanceof Rejection ? err.code : metrics.providerErrors.length ? 'PROVIDER' : 'INTERRUPTED';

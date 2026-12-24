@@ -10,7 +10,9 @@ export const action = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('set'), line_id: z.uuid(), quantity: z.int().positive() }),
   z.strictObject({ kind: z.literal('replace'), line_id: z.uuid(), dish_id: z.string() }),
   z.strictObject({ kind: z.literal('remove'), line_id: z.uuid() }),
-  z.strictObject({ kind: z.enum(['preview','approve','decline','track','cancel','edit','refresh']) }),
+  z.strictObject({ kind: z.literal('recall'), index: z.int().nonnegative() }),
+  z.strictObject({ kind: z.enum(['track','cancel']), order_id: z.uuid().optional() }),
+  z.strictObject({ kind: z.enum(['preview','approve','decline','edit','refresh']) }),
 ]);
 export const turnInput = z.strictObject({
   request_id: z.uuid(), revision: z.int().nonnegative(), action,
@@ -30,7 +32,12 @@ export type Metrics = {
   mcpCalls: number; toolMs: number; firstVisibleMs: number | null; firstTextMs: number | null;
   elapsedMs: number; providerErrors: string[];
 };
+export type Suggestion = {
+  count: number; delivered: string; reason?: string; merge?: boolean;
+  items: { dish_id: string; name: string; venue: string; quantity: number; price?: number; eta?: number }[];
+};
 export type Turn = {
+  suggestions?: Suggestion[];
   message: string; text: string; traces: Trace[]; choices?: Choice[]; order?: Order;
   error?: string; metrics: Metrics;
 };

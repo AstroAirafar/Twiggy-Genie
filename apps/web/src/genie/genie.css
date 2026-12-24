@@ -165,3 +165,52 @@
  .review-card button { padding:8px 10px }
 }
 @media(prefers-reduced-motion:reduce){ .thinking i { animation:none } }
+
+.genie .chat-pane>*:not(.chat-log) { flex-shrink:0 }
+.genie .recall-links { display:flex; gap:8px; justify-content:center; margin-top:15px }
+.genie .recall-links button { border:1px solid #d8e3d3; background:#f5f9f2; border-radius:24px }
+.remember { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,255px),1fr)); gap:12px }
+.remember article { padding:16px 18px; border:1px solid #e9d7b6; background:#fff9ed; border-radius:18px }
+.remember small { display:block }
+.remember .dish-foot { flex-wrap:wrap }
+.remember .warn { margin-top:8px; font-size:14px }
+.genie .receipt h3 { margin:5px 0 12px; font-size:clamp(19px,2vw,24px) }
+.genie .receipt.cancelled { background:#fff3e8; border-color:#e7c6a5 }
+.progress { margin:14px 0 6px; font-size:14px }
+.progress summary { cursor:pointer; padding:6px 0; font-weight:650 }
+.segments { display:flex; gap:5px; margin-bottom:5px }
+.segments span { background:#d4e1d3; height:6px; border-radius:8px; flex:1 }
+.segments .reached { background:#21724d }
+.stopped span { background:#dccdbc }
+.stopped .reached { background:#ad4c29 }
+.stage { display:flex; flex-wrap:wrap; gap:6px; justify-content:space-between; padding:6px 0; border-top:1px solid #173f281c }
+.stage time { font-variant-numeric:tabular-nums }
+.live-orders,.syncing { display:flex; gap:8px; background:#f0f6eb; padding:5px 16px; overflow-x:auto; scrollbar-width:thin }
+.genie .live-orders button { white-space:nowrap; min-height:34px; font-size:13px; padding:5px 10px; color:#125237 }
+.live-orders button::before { content:''; width:8px; height:8px; background:#259362; border-radius:50% }
+.live-orders svg { width:15px }
+.syncing { background:#fff2d8; font-size:14px }
+.genie .line-tools,.genie .cart-name,.genie .g-total { flex-wrap:wrap }
+.cart-pane { overflow-wrap:anywhere }
+.genie :is(button,a,summary):focus-visible { outline:3px solid #ac4c1a; outline-offset:1px }
+@media(max-height:840px) and (min-width:941px) {
+ .chat-log { padding-block:14px }
+ .chat-banner { padding:20px 28px }
+ .chat-banner h1 { font-size:44px }
+ .welcome>p { margin-block:14px }
+ .genie .starters button { padding:9px 13px }
+ .chatting > header { padding-block:10px }
+ .chat-foot { padding-block:6px 10px }
+}
+@media(max-width:720px){
+ .genie .recall-links { margin-top:10px }
+ .genie .recall-links button { font-size:13px }
+ .live-orders { padding:3px 8px }
+ .genie .progress,.stage { font-size:13px }
+ .remember article { padding:14px }
+ .genie .bill-row { align-items:flex-start }
+ .genie .bill-row>b,.genie .bill-row>strong { flex-shrink:0 }
+}
+@media(prefers-reduced-motion:no-preference){
+ .segments span,.genie .g-action { transition:background-color .2s ease-out }
+}

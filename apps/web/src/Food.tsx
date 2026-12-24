@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { Timeline } from './genie/Cards.tsx';
+import { Tracking, currentOrder } from './tracking.ts';
+import { useContext, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import type { Profile } from '@twiggy/contracts';
 import {
@@ -17,6 +19,7 @@ async function request(path: string, method = 'GET', body?: unknown) {
 const rupees = (amount: number) => '₹' + amount.toLocaleString('en-IN');
 
 export function Food({ owner, profile }: { owner: string; profile: Profile }) {
+  const live = useContext(Tracking);
   const [tab, setTab] = useState('Browse');
   const [query, setQuery] = useState('');
   const [venue, setVenue] = useState('');
@@ -161,7 +164,7 @@ export function Food({ owner, profile }: { owner: string; profile: Profile }) {
       {tab === 'Orders' && <>
         <button className="text" onClick={() => void history.refetch()}>Refresh orders</button>
         {history.data?.orders.length === 0 && <p>No orders yet.</p>}
-        {history.data?.orders.map(order => <article key={order.order_id} className="surface">
+        {history.data?.orders.map(o => currentOrder(o,live.orders)).map(order => <article key={order.order_id} className="surface">
           <div className="food-row">
             <div><h2>{order.status.replaceAll('_', ' ')} · {rupees(order.total)}</h2>
               <p>{new Date(order.placed_at).toLocaleString()} · {order.destination.city} · ETA at checkout {order.eta_minutes} min</p>
@@ -175,7 +178,8 @@ export function Food({ owner, profile }: { owner: string; profile: Profile }) {
           {order.items.map(item => <div className="food-row" key={item.line_id}>
             <span>{item.quantity} × {item.dish_name} · {item.restaurant_name}</span><strong>{rupees(item.line_total)}</strong>
           </div>)}
-          <p>{order.events.map(event => event.status.replaceAll('_', ' ')).join(' → ')}</p>
+          <Timeline order={order} summary={order.events.map(e=>e.status.replaceAll('_',' ')).join(' → ')} />
+          <small>#{order.order_id.slice(0,8)} · {live.connection === 'live' ? 'Synced' : 'Reconnecting…'}</small>
         </article>)}
       </>}
     </section>

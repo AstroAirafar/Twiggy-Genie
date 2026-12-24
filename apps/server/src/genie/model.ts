@@ -5,6 +5,8 @@ export type Args = Record<string, unknown>;
 export type Proposal = { name: string; args: Args; id?: string };
 export type Feedback = { call: Proposal; result: Args };
 export type Context = {
+  instruction?: string;
+  responseSchema?: unknown;
   history: { message: string; text: string }[];
   message: string;
   state: Args;

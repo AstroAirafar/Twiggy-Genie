@@ -15,7 +15,7 @@ function normalize(value: string) {
   return value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 }
 
-function matches(r: Restaurant, d: MenuDish, f: Filters) {
+export function matches(r: Restaurant, d: MenuDish, f: Filters) {
   const contains = (s: string, q: string) => {
     const term = normalize(q);
     return !!term && normalize(s).includes(term);

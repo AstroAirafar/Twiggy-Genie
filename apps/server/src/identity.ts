@@ -24,13 +24,13 @@ export function createAuth(db: Database, config: ReturnType<typeof readConfig>) 
   async function identify(req: Request, res: Response) {
     const header = req.get('authorization');
     if (header !== undefined) {
-      const id = await resolveBearer(db.pool, header);
+      const id = await resolveBearer(db.pool, header, config.EVAL_TOKEN_TTL_SECONDS);
       return id ? { id, kind: 'evaluation' as const, user: null } : null;
     }
     const { response: session, headers } = await auth.api.getSession({
       headers: fromNodeHeaders(req.headers), returnHeaders: true,
     });
-    for (const cookie of headers.getSetCookie()) res.append('Set-Cookie', cookie);
+    if (!res.headersSent) for (const cookie of headers.getSetCookie()) res.append('Set-Cookie', cookie);
     if (!session) return null;
     const { rows } = await db.pool.query<{ id: string }>(
       'SELECT id FROM identities WHERE auth_user_id = $1', [session.user.id],
@@ -57,12 +57,14 @@ export async function issueBearer(db: Connection, owner: string) {
   return token;
 }
 
-export async function resolveBearer(db: Connection, authorization?: string) {
+export async function resolveBearer(db: Connection, authorization: string | undefined, ttlSeconds: number) {
   const token = /^Bearer +([\w-]{43})$/i.exec(authorization ?? '')?.[1];
   if (!token) return null;
+  // Check the original issuance time on every lookup, including open stream revalidation.
   const { rows } = await db.query<{ owner_id: string }>(`
-    SELECT owner_id FROM bearer_tokens JOIN identities ON id = owner_id
-    WHERE digest = $1 AND kind = 'evaluation'
-  `, [digest(token)]);
+    SELECT b.owner_id FROM bearer_tokens b JOIN identities i ON i.id = b.owner_id
+    WHERE b.digest = $1 AND i.kind = 'evaluation'
+      AND b.created_at + $2::integer * interval '1 second' > now()
+  `, [digest(token), ttlSeconds]);
   return rows[0]?.owner_id ?? null;
 }

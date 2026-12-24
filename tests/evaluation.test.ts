@@ -86,7 +86,8 @@ function trial(id:number):Trial {
 }
 
 test('isolated sessions, adversarial grading and report recovery via a local HTTP fixture',async t=>{
-  const local=testDatabase(readConfig(process.env).DATABASE_URL);
+  const config=readConfig(process.env);
+  const local=testDatabase(config.DATABASE_URL);
   t.after(async()=>local.dispose());
   await local.prepare();
   const app=await worker(local.db,fixture);
@@ -98,6 +99,16 @@ test('isolated sessions, adversarial grading and report recovery via a local HTT
       assert.equal(row.before?.orders.length,0);
       assert.equal(row.before?.items.length,0);
     }
+    await t.test('the runner starts an independent attempt after earlier credentials expire',async ()=>{
+      const expired=await local.db.pool.query(
+        "UPDATE bearer_tokens SET created_at=now()-$1::int*interval '1 second'",[config.EVAL_TOKEN_TTL_SECONDS]);
+      assert.equal(expired.rowCount,4);
+      const fresh=trial(1);
+      await app.play(fresh,()=>{});
+      assert(!fresh.problem);
+      assert.equal(fresh.before?.orders.length,0);
+      assert.equal(grade(fresh).status,'pass');
+    });
   } finally {app.close();}
   await t.test('actual MCP traces, committed state, explicit consent, replay and independent actors',()=>{
     assert.equal(grade(good).status,'pass');

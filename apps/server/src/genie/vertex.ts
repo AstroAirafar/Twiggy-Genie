@@ -19,9 +19,18 @@ function schema(value: unknown): unknown {
 }
 
 export function declarations(tools: Context['tools']) {
-  return tools.map(({ name, description, inputSchema }) => ({
-    name, description, parametersJsonSchema: schema(inputSchema),
-  }));
+  return tools.map(({ name, description, inputSchema }) => {
+    // The atomic meal operation requires server-checked history and menu data.
+    const parameters = structuredClone(inputSchema);
+    if (name === 'add_to_cart' && parameters.properties) {
+      delete parameters.properties.items;
+      delete parameters.properties.checks;
+      delete parameters.properties.profile_version;
+      const action = parameters.properties.action as { enum?: string[] } | undefined;
+      if (action?.enum) action.enum = action.enum.filter(item => item !== 'meal');
+    }
+    return { name, description, parametersJsonSchema: schema(parameters) };
+  });
 }
 
 function account(m: Context['metrics'], usage?: GenerateContentResponseUsageMetadata) {
@@ -40,7 +49,7 @@ export function vertexProvider(env: NodeJS.ProcessEnv): Provider {
   let ai: GoogleGenAI | undefined;
   return {
     model,
-    start({ history, state, message, tools, write, metrics }) {
+    start({ instruction, responseSchema, history, state, message, tools, write, metrics }) {
       const contents: Content[] = history.flatMap(turn => [
         { role: 'user', parts: [{ text: turn.message }] },
         { role: 'model', parts: [{ text: turn.text }] },
@@ -59,7 +68,9 @@ export function vertexProvider(env: NodeJS.ProcessEnv): Provider {
           metrics.modelCalls++;
           const stream = await ai.models.generateContentStream({
             model, contents, config: {
-              systemInstruction: functions.length ? instructions : 'Ask one short clarifying question according to the decision in the current state. Do not assume any actions or offer specific dishes.',
+              systemInstruction: instruction ?? (functions.length ? instructions : 'Ask one short clarifying question according to the decision in the current state. Do not assume any actions or offer specific dishes.'),
+              responseMimeType: instruction ? 'application/json' : undefined,
+              responseJsonSchema: responseSchema ? schema(responseSchema) : undefined,
               tools: functions.length ? [{ functionDeclarations: functions }] : undefined,
               httpOptions: { timeout: 30000, retryOptions: { attempts: 1 } },
               abortSignal: AbortSignal.timeout(35000),

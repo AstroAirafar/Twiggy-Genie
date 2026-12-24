@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {
-  addItem, changeBudget, filters, lineId, orderId, orderResult, placement, placementResult,
+  addItem, mealEdit, changeBudget, filters, lineId, orderId, orderResult, placement, placementResult,
   previewRequest, replaceItem, setQuantity, spendingLimit,
 } from './commerce.ts';
 
@@ -33,18 +33,22 @@ export const menuInput = searchInput.extend({
 
 const version = previewRequest.shape.cart_version.describe('Optional expected cart version for this edit or preview');
 export const cartInput = z.strictObject({
-  action: z.enum(['add','set','replace','remove','budget','clear']).optional()
+  action: z.enum(['add','set','replace','remove','budget','clear','meal']).optional()
     .describe('Defaults to add. Set the absolute quantity, replace or remove a line, set a budget, or clear the cart.'),
   dish_id: addItem.shape.dish_id.optional().describe('Dish ID for add or the new dish for replace'),
   quantity: setQuantity.shape.quantity.optional().describe('Positive count. Add defaults to one, set requires a count, replace retains it if omitted.'),
   line_id: lineId.optional().describe('Existing cart line UUID for set, replace or remove'),
   // Avoid auto-populating a partial optional limit in schema-driven forms.
   limit: spendingLimit.extend({ inclusive: z.boolean().optional() }).nullable().optional().describe('Explicit whole-cart INR limit. Use null to unset. Omit for remove or clear.'),
+  checks: mealEdit.shape.checks.describe('Extra meal constraints to recheck under the cart lock'),
+  items: mealEdit.shape.items.optional().describe('Checked current menu lines for a single atomic meal addition'),
+  profile_version: mealEdit.shape.profile_version.optional().describe('Required with meal'),
   cart_version: version,
 });
 
 // Keep the wire schema a flat object. Validate action-specific fields before calling the service.
 export const cartAction = z.discriminatedUnion('action', [
+  mealEdit.extend({ action: z.literal('meal') }),
   addItem.extend({ action: z.literal('add') }),
   setQuantity.extend({ action: z.literal('set'), line_id: lineId }),
   replaceItem.extend({ action: z.literal('replace'), line_id: lineId }),

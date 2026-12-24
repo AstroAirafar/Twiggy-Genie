@@ -7,7 +7,7 @@ import { seedCatalog } from '../scripts/catalog.ts';
 
 export function testDatabase(connection: string) {
   // CREATE/DROP can wait for a cluster checkpoint when several suites finish together.
-  const admin = new Pool({ connectionString:connection, max:1, statement_timeout:60000 });
+  const admin = new Pool({ connectionString:connection, max:1, maxUses:1, statement_timeout:60000 });
   const name = 'twiggy_test_' + randomUUID().replaceAll('-', '');
   const url = new URL(connection);
   url.pathname = '/' + name;

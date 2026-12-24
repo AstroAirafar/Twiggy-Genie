@@ -1,12 +1,13 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { Tracking, currentOrder } from '../tracking.ts';
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import type { CurrentUser } from '@twiggy/contracts';
-import type { Action, Choice, Order, Thread, ThreadInfo, Trace } from '@twiggy/contracts/genie';
-import { Activity, CartPanel, Confirmation, Dishes, Receipt, money } from './Cards.tsx';
+import type { Action, Choice, Order, Suggestion, Thread, ThreadInfo, Trace } from '@twiggy/contracts/genie';
+import { Activity, CartPanel, Confirmation, Dishes, Receipt, Suggestions, statusTitle, money } from './Cards.tsx';
 import { Icon } from './Icons.tsx';
 import * as chat from './client.ts';
 import './genie.css';
 
-type Draft = { message: string; text: string; traces: Trace[]; choices?: Choice[]; order?: Order; working?: string };
+type Draft = { message: string; text: string; traces: Trace[]; choices?: Choice[]; order?: Order; suggestions?: Suggestion[]; working?: string };
 const prompts = [
   ['spice','Something spicy','Find me something spicy under ₹300.'],
   ['clock','Ready in 30 min','What can arrive in 30 minutes?'],
@@ -16,6 +17,8 @@ const prompts = [
 
 export function Genie({ account }: { account: CurrentUser }) {
   const profile = account.profile!;
+  const live = useContext(Tracking);
+  const synced = useRef(0);
   const [thread, set] = useState<Thread>();
   const [draft, write] = useState<Draft>();
   const [input, type] = useState('');
@@ -114,6 +117,28 @@ export function Genie({ account }: { account: CurrentUser }) {
   const cart = thread?.cart;
   const count = cart?.items.reduce((sum,line) => sum + line.quantity,0);
   const ready = !draft && !busy && !!thread;
+  // A reconnect can coincide with a streaming turn. Defer reads until idle,
+  // and discard stale responses if the customer has moved on.
+  useEffect(() => {
+    if (!ready || !thread || synced.current >= live.refresh) return;
+    if (!synced.current && live.refresh === 1) { synced.current = 1; return; }
+    let cancelled = false;
+    const refresh = () => chat.load(thread.id).then(fresh => {
+      if (!cancelled && !lock.current && fresh.revision >= thread.revision) {
+        synced.current = live.refresh;
+        if (fresh.cart.version !== thread.cart.version || fresh.revision !== thread.revision ||
+            fresh.cart.profile_version !== thread.cart.profile_version) set(fresh);
+      }
+    }).catch(() => { if (!cancelled) warn('Could not sync the cart. Please refresh.'); });
+    void refresh();
+    return () => { cancelled = true; };
+  }, [ready,thread,live.refresh]);
+  useEffect(() => {
+    if (!show) return;
+    const close = (event:KeyboardEvent) => { if (event.key === 'Escape') cartOpen(false); };
+    window.addEventListener('keydown',close);
+    return () => window.removeEventListener('keydown',close);
+  }, [show]);
   // The preview is mounted only after the streamed draft is cleared.
   useLayoutEffect(() => {
     const el = log.current;
@@ -122,6 +147,10 @@ export function Genie({ account }: { account: CurrentUser }) {
     }
   }, [ready, thread]);
   const turns: Draft[] = [...thread?.turns ?? [], ...draft ? [draft] : []];
+  const lastReceipt = new Map<string,number>();
+  turns.forEach((t,i) => { if (t.order) lastReceipt.set(t.order.order_id,i); });
+  const ongoing = Object.entries(live.orders).filter(([,events]) =>
+    !['DELIVERED','CANCELLED'].includes(events.at(-1)!.status));
   const swapping = cart?.items.find(i=>i.line_id === swap);
   return <section className="genie">
     <div className="chat-pane">
@@ -130,6 +159,14 @@ export function Genie({ account }: { account: CurrentUser }) {
         <button disabled={!ready} onClick={browse}><Icon name="history" /> History</button>
         <button disabled={!ready} onClick={() => open()}><Icon name="plus" /> New chat</button>
       </div>
+      {live.connection === 'retrying' && <div role="status" className="syncing">Reconnecting to order updates…</div>}
+      {ongoing.length > 0 && <div className="live-orders" aria-label="Active deliveries" aria-live="polite">
+        {ongoing.map(([id,events]) => <button key={id} disabled={!ready} onClick={() => {
+          const receipt = document.getElementById('receipt-'+id);
+          if (receipt) receipt.scrollIntoView({block:'center'});
+          else void act({kind:'track',order_id:id});
+        }}>#{id.slice(0,6)} · {statusTitle[events.at(-1)!.status]} <Icon name="arrow" /></button>)}
+      </div>}
       <div className="chat-log" ref={log} aria-label="Conversation">
         {!thread ? <p className="g-loading">{error || 'Getting your cart…'}</p> :
           !turns.length && <div className="welcome">
@@ -142,6 +179,11 @@ export function Genie({ account }: { account: CurrentUser }) {
             <div className="starters">{prompts.map(([icon,title,text]) =>
               <button key={title} disabled={!ready} onClick={() => act({kind:'message',text})}>
                 <Icon name={icon} /><span>{title}</span><Icon name="arrow" /></button>)}</div>
+            <div className="recall-links">
+              <button disabled={!ready} onClick={() => act({kind:'message',text:'What do I usually eat?'})}>
+                <Icon name="history" /> Your usual</button>
+              <button disabled={!ready} onClick={() => act({kind:'message',text:'What did I order last time?'})}>Last delivery</button>
+            </div>
           </div>}
         {turns.map((t,i) => <div className="exchange" key={i}>
           <div className="sent">{t.message}</div>
@@ -150,9 +192,12 @@ export function Genie({ account }: { account: CurrentUser }) {
           <div className="reply" aria-live={t === draft ? 'polite' : 'off'}>{i === turns.length - 1 && t.text === error ? '' : t.text}
             {t === draft && <span className="thinking">{t.working ? ' ' + t.working : !t.text ? ' Thinking' : ''}<i /></span>}
           </div>
+          {t.suggestions && <fieldset disabled={!ready}><Suggestions cards={t.suggestions} act={act}
+            active={i === turns.length-1} /></fieldset>}
           {t.choices && <fieldset disabled={!ready}><Dishes rows={t.choices} act={act} swap={swap} /></fieldset>}
-          {t.order && <fieldset disabled={!ready}><Receipt order={t.order}
-            active={t.order.order_id === thread?.current?.order_id && !turns.slice(i+1).some(x=>x.order)} act={act} /></fieldset>}
+          {t.order && lastReceipt.get(t.order.order_id) === i &&
+            <fieldset id={'receipt-'+t.order.order_id} disabled={!ready}>
+              <Receipt order={currentOrder(t.order,live.orders)} active act={act} /></fieldset>}
         </div>)}
         {ready && thread?.review && <Confirmation review={thread.review} act={act} />}
         {ready && thread?.overrun && <div className="g-buttons"><button className="g-action"

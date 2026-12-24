@@ -9,7 +9,7 @@ import { readConfig } from '../apps/server/src/config.ts';
 import type { Provider } from '../apps/server/src/genie/model.ts';
 import { testDatabase } from './database.ts';
 
-export function setup(provider?: Provider) {
+export function setup(provider?: Provider, stepMs = 60000) {
   const config = readConfig(process.env);
   const fixture = testDatabase(config.DATABASE_URL);
   const db = fixture.db;
@@ -17,7 +17,7 @@ export function setup(provider?: Provider) {
   let stop: (() => void) | undefined;
   before(async () => {
     await fixture.prepare();
-    const server = createApplication(db, { ...config, NODE_ENV: 'test', ORDER_STEP_MS: 60000 }, undefined, provider)
+    const server = createApplication(db, { ...config, NODE_ENV: 'test', ORDER_STEP_MS: stepMs }, undefined, provider)
       .listen(0,'127.0.0.1');
     stop = () => { server.close(); server.closeAllConnections(); };
     await once(server,'listening');
@@ -42,7 +42,7 @@ export function setup(provider?: Provider) {
     }
     const me = await (await request('me')).json();
     const info = await (await request('genie',{})).json();
-    const path = 'genie/' + info.id;
+    let path = 'genie/' + info.id;
     let thread: Thread = await (await request(path)).json();
     async function submit(input: Action | string) {
       const action = typeof input === 'string' ? { kind:'message', text:input } : input;
@@ -69,7 +69,16 @@ export function setup(provider?: Provider) {
       const {connectMcp} = await import('../apps/server/src/mcp/client.ts');
       return connectMcp(new URL(origin + '/mcp'),token);
     }
-    return { me, path, request, submit, count, connect, reload: async () => thread = await (await request(path)).json() };
+    async function newChat() {
+      path = 'genie/' + (await (await request('genie',{})).json()).id;
+      thread = await (await request(path)).json();
+    }
+    function stream(cursor?: string, order?: string) {
+      return fetch(origin + '/api/orders/stream' + (order ? '?order_id='+order : ''), {
+        headers:{ ...headers, ...(cursor ? {'Last-Event-ID':cursor} : {}) }, signal:AbortSignal.timeout(90000),
+      });
+    }
+    return { me, get path(){ return path; }, stream, newChat, request, submit, count, connect, reload: async () => thread = await (await request(path)).json() };
   }
   return { db, shopper, base: () => origin };
 }

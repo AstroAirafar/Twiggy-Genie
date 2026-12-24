@@ -36,7 +36,7 @@ export function createApi(db: Database, config: ReturnType<typeof readConfig>, g
 
   api.get(['/session', '/me', '/profile'], async (req, res) => {
     const actor = await identify(req, res);
-    if (!actor && req.path === '/session') return res.json(null);
+    if (!actor && req.path === '/session' && req.get('authorization') === undefined) return res.json(null);
     if (!actor) return res.status(401).json({ message: 'Please sign in.' });
     const profile = await readProfile(db.pool, actor.id);
     res.json(req.path !== '/profile' ? currentUser.parse({ ...actor, profile }) : profileResponse.parse({ profile }));

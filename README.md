@@ -26,6 +26,14 @@ Open **Ask Genie** or **Chat with Genie** after saving your profile. Try “Show
 
 Use **Review order** to see the destination, quantities, prices, total, ETA and expiry. Confirm the displayed preview or decline to keep editing. Above ₹2,000 the application asks again. An edit generates a new preview when appropriate. **Track order** checks the latest status and **Cancel order** requests cancellation. This simulator does not take payment.
 
+### Returning customers and live delivery
+
+Use **Your usual** or **Last delivery** in a new chat. Try “What do I usually eat?”, “Get my usual from Chaat Hub 1”, “Repeat my last order” or “Order my usual but make it two.” The first two controls show past meals with current menu prices. **Order again** prepares a new review. Adjust the quantity in the cart before approving.
+
+Only delivered orders count. Genie ranks exact combinations of dish IDs and quantities by frequency and then most recent delivery. It asks when several one-off meals or exact ties are plausible. It can also rank individual dishes and restaurants. New customers get current choices. A change of city, menu, diet, allergens, price or budget can change what is available. Genie asks before merging with an existing cart and never carries forward payment or approval.
+
+Open the receipt timeline to follow the simulation automatically. Each active order has its own reference. Chat and **Order food → Orders** share one authenticated event stream per tab. After a disconnect the app reconnects with the last event ID, merges persisted stages and refreshes the cart. Delivery events require no model calls. Manual tracking and cancellation remain available.
+
 ### Vertex AI setup
 
 The backend uses the [Google Gen AI SDK](https://googleapis.github.io/js-genai/) with Vertex AI. Use an authorized Cloud project with model access and [Application Default Credentials](https://cloud.google.com/docs/authentication/application-default-credentials). On a new developer machine without ADC, sign in with `gcloud auth application-default login`. Keep an existing working ADC setup. Store the following settings in the private server environment. The model and location must be available together.
@@ -57,6 +65,10 @@ The live suite uses isolated synthetic users. Run it separately from CI. Local v
 ## Evaluation contract
 
 Send `POST /api/eval/token` without cookies. Every successful call creates a new identity and returns exactly `{"token":"..."}`. Use the token as a bearer credential on `GET /api/me` to inspect the profile. Each token is private.
+
+Evaluation tokens expire **24 hours after issuance** by default. Set `EVAL_TOKEN_TTL_SECONDS=86400` in the server environment to specify the lifetime in whole seconds (1–2,147,483,647). Restart the server after changing it. The setting applies to existing and new tokens. Using a token never extends its lifetime.
+
+At expiry, protected API and MCP requests return HTTP 401. Repeat the token request below and replace the Authorization header in your client. Reconnect MCP or tracking with the new token. This starts a fresh evaluation user with an empty history. The previous user's profile, orders and conversations remain stored and private. Use a lifetime long enough for each evaluation attempt.
 
 ```powershell
 $base = 'http://127.0.0.1:3000'
@@ -93,6 +105,8 @@ Cart changes return `items`, `version`, `total`, `currency`, `eta_minutes` and b
 A preview lasts ten minutes. A changed cart, profile or price needs a fresh review. Above ₹2,000, obtain a separate approval and resend the same `confirmation_id` together with the returned `second_token`. Retrying the first request cannot complete the order. To decline, send the ID with `"decline":true`. Each preview can place at most one order. Failures return a `code` and `message`.
 
 The simulator progresses through `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`. `ORDER_STEP_MS` defaults to 5000 per transition. This demo interval leaves the delivery ETA unchanged. `CANCELLED` ends progression.
+
+`GET /api/orders/stream` returns `text/event-stream`. Use the session cookie or send a bearer in the Authorization header. Omit `order_id` for all your orders or supply one owned UUID. Send `Last-Event-ID` on reconnect. The `snapshot` and `update` frames carry arrays of `id`, `order_id`, `status` and `occurred_at`. Keep credentials out of the URL. The server revalidates before sending event batches and every ten seconds while idle. An expired stream closes at the next check. Reconnecting with the expired token returns HTTP 401.
 
 ## MCP server
 
@@ -180,12 +194,21 @@ npm.cmd run eval:report -- --run $run
 
 `npm.cmd run eval` and `npm.cmd run eval:live` both default to all 40 with a timestamped run name. Results go under `Reports/Phase6/<run>` in the external resources directory. `EVAL_OUTPUT` can specify a different directory outside the repository. Keep the printed run name. Use `--run <name> --resume` with unchanged settings to continue. Use a new name for a fresh evaluation. For selected IDs add `--ids 1,13,20,37,40`. Reporting is offline. Use `npm.cmd run eval:report -- --run final --compare baseline` with two existing, matching selections. Read `summary.json`, `results.csv`, `results.md` and `graded/<id>.json`. The primary denominator remains 40 even on a debug subset. `npm.cmd run eval:supplement` runs separate local scenarios. CI and `npm.cmd run test:eval` use offline fixtures.
 
+## Phase 7 verification
+
+On 24 December 2026 the local verification suite passed 140 Node tests and 21 browser tests, including 18 focused memory tests, six HTTP tracking tests and three Phase 7 browser journeys. The browser checks covered nine sizes from 360 × 800 to 1920 × 1080. A separate restart check exercised both the app and PostgreSQL. Ten opt-in live checks covered nine end-to-end journeys and conversational variants. These groups overlap in coverage.
+
+The fresh 40-intent Vertex regression matched all Phase 6 final classifications. **32 passed, eight remained partial and none failed.** All 32 applicable requests passed. There were no detected constraint incidents or provider errors. Mean MCP calls changed from 1.375 to 1.35 and mean case latency from 1,832.75 to 2,021.23 ms. The run used 69 metered calls and 131,499 tokens, estimated at $0.0435857 using the [global list rates](https://cloud.google.com/model-garden/pricing). Concurrent local verification and variable model response times limit latency comparisons. The separate live journeys used 26 metered calls and 31,744 tokens.
+
+The stream and ranking inspect an owner's saved history. Large histories and hosted load remain untested. This is a local simulator. To keep subsequent evaluation artifacts separate, set `EVAL_OUTPUT` to a new external directory before running the evaluator above.
+
 ## AI usage log
 
 | Scope | Assistance and checks |
 |---|---|
 | Foundation through commerce and MCP | OpenAI Codex assisted with design, implementation, database setup, integration tests and documentation. Checks included source-to-database comparison, authorization, checkout and MCP transport tests. |
 | Genie and evaluation | Codex assisted with the controller, chat UI, evaluation scripts, failure analysis, regression fixes and reporting. Verification used local PostgreSQL, offline fixtures, browser tests and recorded Vertex runs. |
+| Preference memory and tracking | Codex assisted with ranking, authenticated SSE, UI changes, test design, browser inspection, debugging and documentation. Checks used disposable PostgreSQL databases, real MCP, live Vertex conversations, restart tests and the 40-intent runner. |
 | Runtime | Vertex AI Gemini interprets language and proposes tools. Application code controls authentication, eligibility, cart changes and approval. The evaluation uses deterministic checks against the original catalog and recorded state. |
 
 ## Verification
@@ -196,7 +219,7 @@ npm.cmd run eval:report -- --run $run
 | `npm run typecheck` | Strict TypeScript checks |
 | `npm run data:verify` | ZIP digest, JSON and CSV parity, IDs, menus, city totals and 40 original sample intents |
 | `npm run db:verify` | Every restaurant and dish field in PostgreSQL against the source JSON |
-| `npm test` | Fresh database, migrations, seeding, authentication, ownership, profiles, evaluation and health checks |
+| `npm test` | Fresh database, migrations, seeding, authentication, token expiry, ownership, profiles, evaluation, health and Git ignore checks in a checkout |
 | `npm run test:eval` | Offline runner, isolation, negative grading, metrics, redaction, checkpoint and report tests |
 | `npm run test:commerce` | Isolated PostgreSQL commerce suite including all 40 intent inputs, concurrency and simulated time |
 | `npm run test:browser` | Built app in desktop, tablet and mobile viewports. Set `TEST_MODE=dev` for Vite. |
@@ -208,6 +231,10 @@ npm.cmd run eval:report -- --run $run
 | `npm run check:mcp` | Separate local Streamable HTTP discovery and typed ping |
 | `npm run test:genie` | Controller fixtures with real HTTP, MCP and isolated PostgreSQL |
 | `npm run test:genie:web` | Compiled web app with an offline model on three viewport sizes by default |
+| `npm run test:memory` and `npm run test:tracking` | Isolated ranking, MCP checkout and HTTP stream tests |
+| `npm run test:phase7` | Both focused suites plus `test:phase7:web` on the built app. Set `CAPTURE_PHASE7=1` for screenshots outside the repository. |
+| `npm run test:phase7:live` | Opt-in Vertex journeys including a browser reconnect. Build first. Uses ADC and billable inference. |
+| `npm run test:phase7:restart` | Optional Windows integration test. Restarts a separate app worker and briefly stops the managed PostgreSQL service. Run alone. |
 | `npm run test:genie:live` | Explicit live Vertex conversations with isolated PostgreSQL and real MCP |
 | `npm run check:gemini` | Offline function declaration and simulated stream with the Gemini SDK |
 

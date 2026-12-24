@@ -6,6 +6,8 @@ const serverConfig = z.object({
   DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
   BETTER_AUTH_SECRET: z.string().min(32),
   BETTER_AUTH_URL: z.url({ protocol: /^https?$/ }).optional(),
+  EVAL_TOKEN_TTL_SECONDS: z.string().regex(/^\d+$/).transform(Number)
+    .pipe(z.int().positive().max(2147483647)).default(86400),
   ORDER_STEP_MS: z.coerce.number().int().positive().max(2147483647).default(5000),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
 });

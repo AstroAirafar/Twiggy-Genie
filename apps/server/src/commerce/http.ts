@@ -5,6 +5,7 @@ import {
 } from '@twiggy/contracts/commerce';
 import type { Database } from '@twiggy/db';
 import type { createAuth } from '../identity.ts';
+import { streamOrders } from './stream.ts';
 import { editCart, viewCart } from './cart.ts';
 import { getMenu, searchDishes, searchRestaurants } from './catalog.ts';
 import { placeOrder, previewOrder } from './checkout.ts';
@@ -64,6 +65,7 @@ export function commerceRoutes(db: Database, { identify, origins }: Identity, st
   router.post('/orders/preview', handle((owner, req) => previewOrder(db, owner, previewRequest.parse(req.body ?? {}))));
   router.post('/orders/place', handle((owner, req) => placeOrder(db, owner, placement.parse(req.body), stepMs)));
   router.get('/orders', handle(async owner => ({ orders: await orderHistory(db.pool, owner) })));
+  router.get('/orders/stream', streamOrders(db, identify));
   router.get('/orders/:id', handle((owner, req) => trackOrder(db.pool, owner, orderId.parse(req.params.id))));
   router.post('/orders/:id/cancel', handle((owner, req) => cancelOrder(db, owner, orderId.parse(req.params.id))));
   return router;

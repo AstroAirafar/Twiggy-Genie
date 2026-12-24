@@ -1,6 +1,6 @@
-import { cartResult, type Cart, type CartEdit } from '@twiggy/contracts/commerce';
+import { cartResult, type Cart, type CartEdit, type Filters } from '@twiggy/contracts/commerce';
 import { transaction, type Database, type Connection } from '@twiggy/db';
-import { lockDishes } from './catalog.ts';
+import { lockDishes, matches } from './catalog.ts';
 import { CommerceError, requireProfile } from './rules.ts';
 
 type Header = { id: string; version: number; spend_limit: number | null; inclusive: boolean };
@@ -18,13 +18,16 @@ export async function lockCart(db: Connection, owner: string) {
 
 type Locked = Awaited<ReturnType<typeof lockCart>>;
 
-export async function priceCart(db: Connection, { cart, profile }: Locked) {
+export async function priceCart(db: Connection, { cart, profile }: Locked, checks?: Filters) {
   const { rows } = await db.query<Item>(
     'SELECT id, dish_id, quantity FROM cart_items WHERE cart_id=$1 ORDER BY added_at, id', [cart.id],
   );
   const catalog = await lockDishes(db, rows.map(i => i.dish_id), profile);
   const items = rows.map(row => {
     const { restaurant, dish } = catalog.get(row.dish_id)!;
+    if (checks && (restaurant.city !== profile.city || !matches(restaurant,dish,checks))) {
+      throw new CommerceError('CONFLICT', dish.name + ' in the combined cart conflicts with this request.');
+    }
     return {
       line_id: row.id, dish_id: dish.id, dish_name: dish.name, restaurant_id: restaurant.id,
       restaurant_name: restaurant.name, quantity: row.quantity, unit_price: dish.price,
@@ -90,7 +93,19 @@ export function editCart(db: Database, owner: string, edit: CartEdit) {
         const found = await client.query('SELECT id FROM dishes WHERE id=$1', [edit.dish_id]);
         if (!found.rowCount) throw new CommerceError('DISH_NOT_FOUND', 'Dish not found.', 404);
       }
-      if (edit.action === 'add') {
+      if (edit.action === 'meal') {
+        const { profile } = locked;
+        const live = await lockDishes(client, edit.items.map(i => i.dish_id), profile);
+        for (const item of edit.items) {
+          const current = live.get(item.dish_id);
+          if (!current || edit.profile_version !== profile.version || current.restaurant.city !== profile.city ||
+              current.restaurant.id !== item.restaurant_id || current.dish.price !== item.unit_price ||
+              current.dish.eta_minutes !== item.eta_minutes) {
+            throw new CommerceError('STALE_CART', 'Your menu or profile changed. Please check the meal again.');
+          }
+          await insertItem(client, cart.id, item.dish_id, item.quantity);
+        }
+      } else if (edit.action === 'add') {
         await insertItem(client, cart.id, edit.dish_id, edit.quantity);
       } else if ('line_id' in edit) {
         const line = await client.query<Item>(
@@ -115,7 +130,7 @@ export function editCart(db: Database, owner: string, edit: CartEdit) {
         [cart.id, cart.spend_limit, cart.inclusive]);
     }
     cart.version++;
-    const result = await priceCart(client, locked);
+    const result = await priceCart(client, locked, edit.action === 'meal' ? edit.checks ?? {} : undefined);
     // Removing a stale line must remain possible even if other selections now conflict.
     if (edit.action !== 'remove' && edit.action !== 'clear') checkCart(result);
     return result;

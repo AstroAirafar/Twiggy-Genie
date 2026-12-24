@@ -5,6 +5,7 @@ import { cartResult } from '@twiggy/contracts/commerce';
 import { turnInput, type ChatEvent, type ThreadInfo, type Turn } from '@twiggy/contracts/genie';
 import type { createAuth } from '../identity.ts';
 import type { Access } from '../mcp/local.ts';
+import { delivered } from '../commerce/preferences.ts';
 import { readProfile } from '../profiles.ts';
 import { label, runTurn } from './controller.ts';
 import { updateCart, visible, type State } from './session.ts';
@@ -84,7 +85,7 @@ export function genieRoutes(db: Database, { identify, origins }: Identity, acces
       const created = await c.query(`INSERT INTO genie_turns(thread_id,owner_id,revision,request_id,message)
         VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, [row.id,owner,revision+1,request_id,message]);
       if (!created.rowCount) return false;
-      await c.query(`UPDATE genie_threads SET state=state-'preview'-'second'-'overrun',
+      await c.query(`UPDATE genie_threads SET state=state-'preview'-'second'-'overrun'-'recall',
         revision=revision+1,updated_at=clock_timestamp() WHERE id=$1 AND owner_id=$2`, [row.id,owner]);
       return true;
     });
@@ -99,6 +100,7 @@ export function genieRoutes(db: Database, { identify, origins }: Identity, acces
     try {
       const turn = await access.use(req.socket.localPort!, owner, client => runTurn({
         state: row.state, action, profile: res.locals.profile, client, provider, history: turns, emit,
+        meals: () => delivered(db.pool,owner),
         disconnected: () => res.destroyed,
       }));
       const saved = await transaction(db.pool, async c => {

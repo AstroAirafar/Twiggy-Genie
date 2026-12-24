@@ -2,6 +2,7 @@ import type { Cart, Filters, Preview } from '@twiggy/contracts/commerce';
 import type { Choice, Order, Review, Thread, ThreadInfo, Turn } from '@twiggy/contracts/genie';
 
 export type State = {
+  recall?: import('./memory.ts').Recall;
   choices?: Choice[];
   filters?: Filters;
   limit?: Cart['limit'];
@@ -21,6 +22,7 @@ export function review(state: State): Review | undefined {
 
 export function updateCart(state: State, cart: Cart) {
   if (state.cart?.version !== cart.version || state.cart.profile_version !== cart.profile_version) {
+    delete state.recall;
     delete state.preview;
     delete state.second;
     delete state.overrun;

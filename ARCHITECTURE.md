@@ -9,6 +9,8 @@ flowchart LR
   API --> Bearer["Resolve external or local bearer"]
   Owner --> Genie["Genie controller and conversation state"]
   Genie --> Pool
+  Genie --> Recall["Delivered meals by owner"]
+  Recall --> Pool
   Genie <-->|Streamed model parts and function results| Vertex["Vertex AI Gemini"]
   Genie -->|Scoped SDK client| Client
   Bearer --> Tools["Request-scoped MCP tools"]
@@ -23,6 +25,11 @@ flowchart LR
   API --> Profiles["Owner-scoped profiles"]
   Profiles --> Pool
   Pool --> DB[("PostgreSQL")]
+  DB -->|NOTIFY after commit| Listener["Shared order listener"]
+  Owner --> Stream["GET /api/orders/stream"]
+  Listener --> Stream
+  Stream -->|Read durable events| Pool
+  Stream -->|SSE| UI
   ZIP["External v1 archive"] --> Validate["Hash, schemas, IDs, CSV parity"]
   Validate --> Seed["Transactional import and comparison"]
   Seed --> DB
@@ -44,7 +51,7 @@ flowchart LR
 | `user`, `account`, `session`, `verification` | Better Auth user, linked credential and session rows, and its standard verification store |
 | `identities` | UUID owner for each browser or evaluation user. A browser owner references one unique auth user. Evaluation owners have no login. |
 | `profiles` | Zero or one profile per owner, including a version, location source, diet, allergen array and nullable budget |
-| `bearer_tokens` | Indexed token digest linked to one owner |
+| `bearer_tokens` | Indexed token digest, owner and database issuance timestamp |
 | `carts`, `cart_items` | One versioned cart per identity. Each dish appears once per cart, with a line UUID and quantity. |
 | `order_previews` | Confirmation UUID, owner and cart foreign key, versions, priced JSON snapshot, expiry, challenge, refusal and consumption state |
 | `orders`, `order_items` | One order per confirmation, destination snapshot, original quantities and prices, current status, next deadline and persisted step length |
@@ -59,9 +66,15 @@ The importer validates the original archive before a transaction upserts restaur
 
 1. Express routes `/api/auth/*` to [Better Auth](https://better-auth.com/docs/integrations/express) before JSON parsing. Better Auth handles password hashing, persisted sessions and cookie verification. A database trigger creates the browser owner with the user.
 2. `GET /api/session` restores a signed-in user or returns null. `GET /api/me` requires authentication. TanStack Query holds account state in memory and clears it on logout.
-3. `POST /api/eval/token` inserts a fresh evaluation owner, profile and token digest in one transaction. A cryptographically random 32-byte token is returned once. Only its SHA-256 digest is stored. Evaluation tokens persist until their row or owner is removed.
+3. `POST /api/eval/token` inserts a fresh evaluation owner, profile and token digest in one transaction. A cryptographically random 32-byte token is returned once. Only its SHA-256 digest is stored alongside the owner and issuance time.
 4. When an Authorization header is present the server checks it against evaluation identities. Invalid credentials fail even alongside a valid cookie. Otherwise the verified session determines the browser owner. Profile queries take that owner from the server. Clients cannot select an owner in a profile payload.
 5. `PUT /api/profile` replaces the authenticated profile and increments its version. Without a coordinate pair it uses the mean latitude and longitude of all restaurants in the chosen city and marks the estimate. No address is sent to a geocoding service. An unset budget stays null.
+
+### Evaluation token lifetime
+
+The shared bearer resolver accepts an evaluation token only while PostgreSQL time is strictly earlier than `bearer_tokens.created_at` plus `EVAL_TOKEN_TTL_SECONDS`. Each lookup runs as a fresh database statement. The default is 86,400 seconds (24 hours). Startup rejects values outside the positive 32-bit integer range. No migration or cleanup job is required. Changing the setting and restarting recalculates eligibility for all stored tokens, so increasing it can make a previously expired token valid again.
+
+Protected HTTP and MCP requests reject an expired bearer with HTTP 401, even when a valid browser cookie accompanies it. An open tracking stream uses the same resolver before each batch and on idle heartbeats. Expiry leaves all customer records intact. A new token request creates a separate identity. Better Auth sessions, internal request-scoped MCP grants and checkout confirmation deadlines have independent lifecycles.
 
 ## Commerce and checkout
 
@@ -85,7 +98,7 @@ The offline MCP and Gemini diagnostics remain separate from commerce. Continuous
 
 `application.ts` composes both adapters with one pool and one simulator interval. The Express handler at `/mcp` runs before static files and outside the REST JSON parser. The SDK reads the original request stream. `apps/server/src/mcp/transport.ts` checks the supplied origin, answers trusted preflights and resolves the bearer through `identity.ts`. Missing and invalid credentials yield HTTP 401 with a Bearer challenge. Browser sessions alone cannot call tools. This uses the competition token contract. There is no OAuth authorization server.
 
-The [official TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk) supplies the Node bridge and request-scoped handler. In [modern negotiation](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning) the client discovers the server and uses versioned requests. [Legacy clients](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) initialize and send the initialized notification. The SDK handles framing and media types. This stateless endpoint accepts POST and returns 405 for a standalone GET stream or DELETE session request. Reconnecting with the same bearer recovers state through PostgreSQL. No session header or shared in-memory owner is needed.
+The [official TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk) supplies the Node bridge and request-scoped handler. In [modern negotiation](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning) the client discovers the server and uses versioned requests. [Legacy clients](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) initialize and send the initialized notification. The SDK handles framing and media types. This stateless endpoint accepts POST and returns 405 for a standalone GET stream or DELETE session request. Reconnecting with the same unexpired bearer recovers state through PostgreSQL. No session header or shared in-memory owner is needed.
 
 `mcp/tools.ts` registers exactly eight tools per authenticated request. Each closure captures the resolved owner. `packages/contracts/src/mcp.ts` describes flat inputs and reuses the REST Zod schemas. The action-specific union rejects contradictory edits before the cart transaction. Menu filtering shares the catalog predicate with search. A menu without filters lists every variant and flags ineligibility. Search applies profile constraints first. The flat placement output documents optional fields and checks the exact discriminated result at runtime. Tools never return untrusted restaurant descriptions.
 
@@ -120,6 +133,28 @@ The provider streams candidates, retains the original structured parts and [thou
 The response is newline-delimited JSON over a streaming fetch. Events include `accepted`, `started`, `tool`, `result`, `choices`, `cart`, `review`, `order`, `text`, `error` and `done`. The React client decodes complete records across network chunks, updates the draft and cart, then merges the saved turn. The stream carries summaries and safe arguments. Confirmation values, line IDs in traces and provider headers are withheld. Stopping a response aborts the browser request. Already committed writes survive. The manual ordering page remains independent of provider availability.
 
 Each turn records provider model, attempted and metered calls, reported input, candidate, cached, thought, tool prompt and total tokens, provider errors, MCP call count and cumulative time, first tool or text event, first text and controller completion in milliseconds. The clock starts at controller entry after discovery and excludes request setup, final persistence and browser paint. Initial thread loads and refresh reads are separate from turn counts. A missing usage report is distinguishable via the metered-call count. Pricing is external and no invoice is inferred from the database.
+
+## Returning customers
+
+The authenticated Genie route supplies a history reader bound to its own identity. It runs only for a memory request or a follow-up selection. `commerce/preferences.ts` joins delivered orders to their unique delivery event and items, selecting original names, IDs, counts and delivery times. Historical destinations, prices and approvals stay out of the ranking input. No new migration or external store is needed. Existing indexes cover orders by owner, items by order and events by order and status.
+
+1. Each delivered order contributes one vote per restaurant, per dish ID and per exact meal. A meal key is the sorted set of restaurant ID, dish ID and quantity triples. Item order is immaterial. A restaurant-specific request first restricts each delivery to that venue. Equal names never collapse distinct IDs.
+2. Rank by descending count, then latest delivery, then stable key. A single delivery can be repeated. Multiple one-offs or an exact top tie produce up to three choices in ranked order. The most recent request uses delivery time directly. Without deliveries, search with current preferences. An informational request leaves the cart intact.
+3. `genie/memory.ts` uses a restricted JSON classification from the existing provider. Context contains at most three frequent meal summaries, four recent dish names and a choice count. Validate the result, resolve references against owner-scoped records and bind replies to saved keys and the cart version. The model has no callable tools during classification. Selection buttons and delivery events need no inference.
+4. Read the current cart and each distinct menu over MCP. Check city, availability, profile, exclusions, quantity, price, ETA and caps. A blocked meal stays intact. Alternative searches exclude its original IDs and prefer the same cuisine. An existing cart requires a separate merge decision. A new memory question retires the thread’s prior approval context so an answer about a suggestion cannot approve an older checkout.
+5. `add_to_cart` supports an atomic `meal` action. The controller supplies the checked items, versions, extra constraints and spending limit. The Gemini tool declarations omit this batch operation. Under the cart lock the service checks the live menu, reprices and validates the combined cart. One transaction increments the version once or rolls back every line. The existing `preview_order` and `place_order` enforce the saved budget, ten-minute review, second approval above ₹2,000 and replay protection.
+
+## Delivery stream
+
+SSE fits the one-way lifecycle. Manual tracking, cancellation and checkout still run as authenticated commands. The browser uses streaming fetch for an abortable connection and explicit resume headers. `GET /api/orders/stream` accepts the session cookie or a bearer in the Authorization header. The optional `order_id` filter returns 404 for a foreign order. A browser owner hint detects changed accounts and grants no access. Identity is checked again before emitting a batch and at ten-second heartbeats.
+
+`recordEvent` writes the transition and calls PostgreSQL `pg_notify` in the same transaction, including placement, cancellation and simulator catch-up. All open streams in an application share one checked-out listener from the five-connection pool. A notification carries an internal owner hint. The server reads persisted rows under that owner, never trusts a pushed status and never publishes rolled-back transitions. The last disconnect releases the listener. A lost database connection closes affected streams.
+
+Subscribe before the first read. A notification during a read schedules another pass. Frames carry arrays of event IDs, order IDs, status and persisted timestamps. A known `Last-Event-ID` splits the snapshot through that event from subsequent updates. An unknown cursor receives a full snapshot. Exact IDs prevent duplicate delivery even if different transactions commit out of sequence. The browser merges each order’s events by ID and derives the status from the newest event, including when a manual response arrives late.
+
+One connection per signed-in page survives screen changes. Network recovery uses bounded exponential backoff and a stalled-stream timeout. Snapshots and placements refresh commerce data. A chat reload waits until the current turn finishes and checks revision and cart versions. The same live data updates receipts and order history without changing conversation revisions or repeating writes. The simulator clock is independent of the food ETA.
+
+History reads and stream snapshots scale with an owner’s history. The local design favours straightforward reconciliation. A larger installation would need bounded history pages and fan-out measurements. The database connection used for LISTEN must retain session affinity.
 
 ## End-to-end evaluation
 

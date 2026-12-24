@@ -33,7 +33,8 @@ export function mcpRoute(db: Database, config: ReturnType<typeof readConfig>, ac
     // Resolve every request, including discovery. Never use a browser cookie or a global current user.
     const header = req.get('authorization');
     const loopback = ['127.0.0.1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '');
-    const owner = (loopback ? access.resolve(header) : undefined) ?? await resolveBearer(db.pool, header);
+    const owner = (loopback ? access.resolve(header) : undefined)
+      ?? await resolveBearer(db.pool, header, config.EVAL_TOKEN_TTL_SECONDS);
     if (!owner) {
       res.set('WWW-Authenticate', 'Bearer realm="Twiggy Genie"');
       return res.status(401).json({ error: 'Valid evaluation bearer required' });

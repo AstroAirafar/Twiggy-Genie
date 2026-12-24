@@ -46,6 +46,13 @@ export const dishResults = z.strictObject({
 export const spendingLimit = z.strictObject({ amount: cost, inclusive: z.boolean().default(true) });
 const edit = z.strictObject({ limit: spendingLimit.nullable().optional(), cart_version: z.int().nonnegative().optional() });
 export const addItem = edit.extend({ dish_id: name, quantity: count.default(1) });
+export const mealEdit = edit.extend({
+  checks: filters.pick({diet:true, exclude_allergens:true, max_eta_minutes:true, max_spice:true,
+    min_spice:true, max_price:true, under_price:true}).optional(),
+  items: z.array(z.strictObject({ dish_id: name, quantity: count, restaurant_id: name, unit_price: count,
+    eta_minutes: count })).min(1),
+  profile_version: count, cart_version: z.int().nonnegative(),
+});
 export const setQuantity = edit.extend({ quantity: count });
 export const replaceItem = edit.extend({ dish_id: name, quantity: count.optional() });
 export const changeBudget = edit.extend({ limit: spendingLimit.nullable() });
@@ -59,6 +66,7 @@ export const placement = z.strictObject({
 });
 export type Placement = z.infer<typeof placement>;
 export type CartEdit =
+  | ({ action: 'meal' } & z.infer<typeof mealEdit>)
   | ({ action: 'add' } & z.infer<typeof addItem>)
   | ({ action: 'set'; line_id: string } & z.infer<typeof setQuantity>)
   | ({ action: 'replace'; line_id: string } & z.infer<typeof replaceItem>)
@@ -89,6 +97,7 @@ export const orderResult = z.strictObject({
   total: z.int().positive(), currency: z.literal('INR'), eta_minutes: count, placed_at: z.iso.datetime(),
   events: z.array(z.strictObject({ id: z.string(), status: orderState, occurred_at: z.iso.datetime() })),
 });
+export type DeliveryEvent = z.infer<typeof orderResult>['events'][number] & { order_id: string };
 export const placementResult = z.discriminatedUnion('code', [
   z.strictObject({ code: z.literal('RECONFIRM_REQUIRED'), confirmation_id: id, second_token: id, total: cost }),
   z.strictObject({ code: z.literal('DECLINED') }),

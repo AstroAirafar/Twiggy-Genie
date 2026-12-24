@@ -8,6 +8,8 @@ export type Schedule = {
 
 export async function recordEvent(db: Connection, orderId: string, status: Schedule['status'], at: Date) {
   await db.query('INSERT INTO order_events(order_id,status,occurred_at) VALUES ($1,$2,$3)', [orderId, status, at]);
+  // PostgreSQL delivers NOTIFY only on commit, coalescing repeated owner hints.
+  await db.query("SELECT pg_notify('twiggy_order', owner_id::text) FROM orders WHERE id=$1", [orderId]);
 }
 
 // Caller holds the order lock. Replay each elapsed step at its scheduled time.

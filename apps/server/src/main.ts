@@ -16,6 +16,7 @@ const server = app.listen(config.PORT, config.HOST, () => {
 
 function shutdown() {
   stopSimulator();
+  server.closeAllConnections();
   server.close(async () => {
     await database.close();
   });
