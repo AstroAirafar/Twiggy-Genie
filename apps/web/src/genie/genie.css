@@ -1,0 +1,167 @@
+.guide-actions, .genie :is(.g-buttons,.chat-toolbar,.g-total,.cart-title,.cart-name,.dish-foot,.g-spec,.stepper,.line-tools,.bill-row,.from,.swap-tip,.mobile-cart,.venue,.past) {
+  display:flex; align-items:center; gap:12px;
+}
+.guide-actions { gap:22px; margin-top:28px }
+.guide-actions .primary { margin:0 }
+.guide-actions .text { font-size:15px }
+.profile .actions { flex-wrap:wrap }
+.genie-link { color:var(--orange) }
+.page.chatting { width:min(1360px,94%); height:100dvh; display:flex; flex-direction:column }
+.chatting > header { padding:17px 6px }
+.chatting main { flex:1; min-height:0; padding-bottom:22px }
+.genie { display:grid; height:100%; grid-template-columns:minmax(0,1fr) clamp(318px,28vw,390px); gap:20px; --muted:#526c61 }
+.genie button,.genie a,.cart-title h2 { display:inline-flex; align-items:center; justify-content:center; gap:7px; font-weight:650; text-decoration:none }
+.genie button { min-height:38px; border-radius:12px; padding:7px 12px; font-size:14px }
+.genie button:not(:disabled):hover { background:#e5f0e4 }
+.genie svg { flex-shrink:0 }
+.chat-pane,.cart-pane { background:#fffefa; border-radius:25px; border:1px solid #d9e0d7; min-width:0; min-height:0; overflow:hidden }
+.chat-pane,.cart-pane fieldset { display:flex; flex-direction:column }
+.chat-pane { background:#fff }
+.genie .chat-toolbar { padding:12px 22px; border-bottom:1px solid #e8eae4; gap:5px; font-size:15px }
+.chat-toolbar a { margin-right:auto; font-weight:700 }
+.chat-toolbar a svg { color:var(--orange) }
+.chat-toolbar button:last-child { background:#eff5ed }
+.chat-log { padding:24px clamp(22px,3vw,48px); overflow:auto; scrollbar-width:thin; flex:1; overscroll-behavior:contain }
+.welcome { max-width:810px; margin:clamp(0px,calc((100dvh - 815px)/5),40px) auto 0 }
+.chat-banner { position:relative; overflow:hidden; isolation:isolate; background:#ffedc8; padding:clamp(22px,3vw,40px); border-radius:22px }
+.chat-banner .label { justify-content:start; letter-spacing:1.6px; max-width:53%; overflow-wrap:anywhere }
+.chat-banner .label svg { color:var(--orange) }
+.chat-banner h1 { margin:14px 0 0; font-size:clamp(39px,4.35vw,65px); line-height:1 }
+.chat-banner img { width:51%; height:126%; object-fit:contain; position:absolute; z-index:-1; top:-11%; right:-3% }
+.welcome>p { margin:24px 1px 20px; line-height:1.5; font-size:17px; color:#425a50 }
+.starters,.finds { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
+.starters button { justify-content:start; border:1px solid #dbe2d9; border-radius:16px; padding:15px 13px; text-align:left; font-size:15px; gap:12px }
+.starters svg:first-child { box-sizing:content-box; border-radius:13px; padding:10px; color:#b03816; background:#ffe5d6 }
+.starters button:nth-child(2) svg:first-child { color:#345275; background:#e3effa }
+.starters button:nth-child(3) svg:first-child { color:#235d36; background:#e5f1da }
+.starters button:nth-child(4) svg:first-child { color:#884368; background:#fae4ef }
+.starters svg:last-child { margin-left:auto; width:17px }
+.chat-foot { padding:12px clamp(22px,3vw,48px) 16px; background:#fff }
+.composer { display:flex; gap:8px; padding:8px 9px 8px 20px; border-radius:26px; align-items:center; box-shadow:0 4px 18px #294d3910; border:1.5px solid #c3d3c6 }
+.composer:focus-within { border-color:var(--green); box-shadow:0 0 0 3px #dcefe7 }
+.composer textarea { font:inherit; color:inherit; outline:none; resize:none; width:100%; border:0; padding:7px 0; line-height:1.4; field-sizing:content; max-height:108px }
+.composer button,.genie .g-action { background:var(--green); color:white; min-height:44px; border-radius:24px; padding:10px 18px }
+.composer button { padding:0; flex:0 0 44px }
+.genie .composer button:not(:disabled):hover,.genie .g-action:not(:disabled):hover { background:#073a2a }
+.chat-foot>small { display:block; text-align:center; margin-top:10px; color:var(--muted); font-size:12px }
+.genie fieldset { margin:0 }
+.cart-pane fieldset { height:100% }
+.genie .cart-title { padding:20px 22px; border-bottom:1px solid #e1e5db }
+.cart-title h2 { margin-right:auto; font-size:22px }
+.genie .cart-title button { padding:6px }
+.genie .small-only,.genie .mobile-cart { display:none }
+.empty-bag { margin:auto; text-align:center; max-width:215px; padding:26px 0; line-height:1.5 }
+.genie h3 { font-size:18px; letter-spacing:-.4px; margin:10px 0 7px; line-height:1.25 }
+.empty-bag p,.g-loading,.no-matches { color:var(--muted); font-size:15px }
+.g-lines { overflow:auto; flex:1; padding:0 22px; min-height:100px }
+.g-lines article { padding:20px 0; border-bottom:1px dashed #d3dad1 }
+.genie :is(.cart-name,.line-tools,.g-total,.dish-foot,.venue,.bill-row,.past) { justify-content:space-between }
+.cart-name { margin:6px 0; align-items:start }
+.genie .line-tools { gap:6px; margin-top:12px }
+.genie .line-tools button { padding:7px }
+.genie .stepper { border:1px solid #ccdace; border-radius:13px; gap:4px; color:#15543b; background:#f4f9f0 }
+.genie .stepper button { min-width:36px; font-size:19px }
+.cart-bottom { padding:18px 22px; border-top:1px solid #dfe4dc; background:#f6f8f0 }
+.cart-bottom:empty { display:none }
+.cart-bottom p { font-size:14px; color:var(--muted); display:flex; align-items:center; gap:7px; line-height:1.8 }
+.genie .warn { color:#a13919 }
+.g-total { margin:12px 0 17px; font-size:21px; font-weight:700 }
+.cart-bottom .g-action { width:100%; font-size:16px; min-height:48px }
+.exchange { padding-top:14px; margin:0 auto 16px; overflow-wrap:anywhere; line-height:1.55 }
+.sent { margin:0 0 20px auto; width:fit-content; max-width:82%; padding:12px 18px; background:var(--green); color:white; border-radius:20px 20px 4px 20px; white-space:pre-wrap }
+.genie .from { font-weight:750; gap:9px; font-size:17px }
+.from img { width:31px }
+.reply { white-space:pre-wrap; margin:8px 0 14px; line-height:1.55 }
+.thinking { color:var(--muted); font-size:14px }
+.thinking i { display:inline-block; height:9px; width:9px; margin-left:8px; background:var(--orange); border-radius:50%; animation:pulse 1s infinite alternate }
+@keyframes pulse { from{opacity:.3} to{opacity:1} }
+.activity { margin:7px 0; font-size:13px; color:#4f695e; line-height:1.5 }
+.genie summary { cursor:pointer; font-weight:600; padding:5px 0 }
+.activity>div { background:#f3f7f2; margin-top:5px; border-radius:10px; padding:10px 14px }
+.activity code { font-size:12px; white-space:pre-wrap; overflow-wrap:anywhere }
+.dish-card { display:flex; flex-direction:column; padding:16px; border:1px solid var(--line); background:#fffefa; border-radius:18px; min-width:0 }
+.genie .venue { padding:0; min-height:26px; text-align:left; gap:6px; color:#6c4523 }
+.venue span:last-child { flex-shrink:0 }
+.dish-card h3 { margin-top:13px }
+.dish-card h3 span { color:var(--muted); font-weight:500 }
+.g-meta,.genie small { font-size:13px; color:var(--muted); line-height:1.45 }
+.genie .g-spec { gap:10px; font-size:13px; color:#456153; flex-wrap:wrap; margin:5px 0 }
+.g-spec span { display:flex; align-items:center; gap:4px }
+.g-spec svg { width:15px; color:var(--orange) }
+.diet-mark { color:#186338; font-weight:650 }
+.diet-mark::before { content:''; height:7px; width:7px; border:1px solid; padding:2px; background:currentColor content-box; border-radius:3px }
+.diet-mark.nonveg { color:#a13220 }.diet-mark.egg { color:#8b5814 }
+.dish-foot { margin-top:auto; padding-top:13px; font-size:18px }
+.genie .g-add { background:#eef5e9; border:1px solid #8cb09c; padding:6px 16px }
+.g-add svg { width:17px }
+.genie .more { margin:8px auto; display:flex; text-decoration:underline }
+.review-card { background:#f1f7ec; border:1px solid #b6d2b4; padding:20px; border-radius:20px; line-height:1.5; margin-top:12px; overflow-wrap:anywhere }
+.review-card.second { background:#fff0ce; border-color:#edc678 }
+.review-card h3 { font-size:22px; margin:0 0 8px }
+.review-card small { display:block }
+.bill-row { padding:9px 0; border-bottom:1px solid #193f271a }
+.review-card p { margin:8px 0 }
+.g-buttons { flex-wrap:wrap; margin-top:16px }
+.chat-history { max-height:75dvh }
+.genie .past { width:100%; border-top:1px solid #dde2d9; border-radius:0; padding:14px 0; text-align:left; overflow-wrap:anywhere }
+.genie .close { border-radius:50% }
+.genie .chat-error,.genie .swap-tip { margin:0 0 8px; padding:7px 12px; font-weight:500; font-size:14px; border-radius:14px; background:#fff1de }
+.chat-error button { text-decoration:underline }
+@media(max-width:1080px){
+ .genie { gap:12px; grid-template-columns:minmax(0,1fr) 310px }
+ .genie .starters button { font-size:14px; gap:7px; padding:11px }
+ .starters svg:last-child { display:none }
+ .genie .finds { grid-template-columns:1fr }
+ .chat-banner img { width:46% }
+}
+@media(max-width:940px){
+ .genie { display:block }
+ .chat-pane { height:100% }
+ .cart-pane { display:none }
+ .cart-pane.open { display:block; position:fixed; z-index:5; bottom:0; left:50%; transform:translateX(-50%); width:min(580px,100%); max-height:86dvh; border-radius:24px 24px 0 0; padding-bottom:env(safe-area-inset-bottom) }
+ .cart-pane fieldset { max-height:83dvh }
+ .genie .small-only { display:inline-flex }
+ .genie .mobile-cart { display:flex; width:100%; margin-bottom:10px; background:#e7f1df; justify-content:flex-start; padding:9px 16px; min-height:43px }
+ .mobile-cart b { margin-left:auto }
+ .genie .cart-shade { position:fixed; inset:0; z-index:4; border-radius:0; background:#0e2a235e!important }
+ .genie .finds { grid-template-columns:repeat(2,minmax(0,1fr)) }
+}
+@media(max-width:720px) {
+ .chatting.page { width:100% }
+ .chatting main { padding:0 }
+ .chatting header { padding:9px 13px; gap:8px; flex-wrap:nowrap }
+ .chatting nav { flex:1; width:auto; border:0; padding:0; font-size:12px; gap:10px }
+ .chatting nav .pill { padding:7px 9px }
+ .chatting .brand { font-size:0; gap:0 }
+ .chatting .brand:after { content:'Twiggy'; font-size:18px; letter-spacing:-.8px }
+ .chat-pane { border:0; border-radius:0 }
+ .genie .chat-toolbar { padding:8px 10px; font-size:13px; border-block:1px solid #e1e6db }
+ .chat-toolbar button { font-size:13px; padding:6px 9px; gap:5px }
+ .chat-toolbar svg { width:16px }
+ .chat-log { padding:12px 15px }
+ .chat-foot { padding:8px 14px max(10px,env(safe-area-inset-bottom)) }
+ .chat-foot>small { font-size:11px; margin-top:7px }
+ .composer { padding:5px 6px 5px 15px }
+ .chat-banner { padding:22px 16px; border-radius:18px }
+ .chat-banner h1 { font-size:clamp(24px,7.9vw,44px) }
+ .chat-banner .label { font-size:10px; gap:5px }
+ .chat-banner img { width:48%; right:-5% }
+ .welcome>p { font-size:15px; margin:16px 0 }
+ .genie .finds { grid-template-columns:1fr }
+ .starters { gap:9px }
+ .genie .starters button { font-size:13px; min-height:66px; padding:9px }
+ .starters svg:first-child { padding:7px; width:17px; height:17px; border-radius:10px }
+ .sent { max-width:93%; font-size:15px }
+ .g-buttons { gap:5px!important }
+ .review-card { padding:15px }
+ .guide-actions { justify-content:center; margin-top:19px; gap:13px }
+ .guide-actions .text { font-size:14px }
+ nav { flex-wrap:wrap; column-gap:14px; row-gap:6px }
+ .profile .actions { gap:12px }
+}
+@media(max-width:380px) {
+ .chatting .brand:after { display:none }
+ .genie .chat-toolbar button { padding:5px }
+ .review-card button { padding:8px 10px }
+}
+@media(prefers-reduced-motion:reduce){ .thinking i { animation:none } }

@@ -3,10 +3,14 @@ import { toNodeHandler } from 'better-auth/node';
 import { apiError, currentUser, evaluationProfile, evaluationToken, profileInput, profileResponse } from '@twiggy/contracts';
 import { transaction, type Database } from '@twiggy/db';
 import type { readConfig } from './config.ts';
+import type { Access } from './mcp/local.ts';
+import { genieRoutes } from './genie/http.ts';
+import type { Provider } from './genie/model.ts';
+import { commerceRoutes } from './commerce/http.ts';
 import { createAuth, issueBearer } from './identity.ts';
 import { readProfile, saveProfile } from './profiles.ts';
 
-export function createApi(db: Database, config: ReturnType<typeof readConfig>) {
+export function createApi(db: Database, config: ReturnType<typeof readConfig>, genie?: { access: Access; provider: Provider }) {
   const api = express.Router();
   const { auth, identify, origins } = createAuth(db, config);
   api.use((_req, res, next) => {
@@ -48,6 +52,9 @@ export function createApi(db: Database, config: ReturnType<typeof readConfig>) {
     const profile = await saveProfile(db.pool, actor.id, parsed.data);
     res.json(profileResponse.parse({ profile }));
   });
+
+  if (genie) api.use('/genie', genieRoutes(db, { identify, origins }, genie.access, genie.provider));
+  api.use(commerceRoutes(db, { identify, origins }, config.ORDER_STEP_MS));
 
   const onError: ErrorRequestHandler = (error, _req, res, next) => {
     if (res.headersSent) return next(error);

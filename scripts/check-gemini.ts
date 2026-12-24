@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { GoogleGenAI } from '@google/genai';
+import { googleClient } from '../apps/server/src/genie/vertex.ts';
 import { modelId } from '../apps/server/src/config.ts';
 
 const model = modelId(process.env);
@@ -51,13 +52,11 @@ async function offlineProbe() {
 }
 
 if (process.argv.includes('--live')) {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) throw new Error('Set GEMINI_API_KEY before using --live');
   try {
-    await checkPing(new GoogleGenAI({ apiKey }));
+    await checkPing(googleClient(process.env));
     console.log('Gemini returned a streamed ping call for ' + model);
   } catch {
-    console.error('Live probe failed. Check model access, key, quota and streaming support.');
+    console.error('Live probe failed. Check model access, ADC, quota and streaming support.');
     process.exitCode = 1;
   }
 } else {

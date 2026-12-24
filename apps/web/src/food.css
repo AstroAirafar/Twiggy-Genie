@@ -1,0 +1,41 @@
+.food { max-width: 950px; margin: 0 auto 52px; }
+.food-heading, .food-row, .tabs, .line-actions, .search { display: flex; align-items: center; gap: 14px; }
+.food-heading, .food-row { justify-content: space-between; flex-wrap: wrap; }
+.food-heading { margin-bottom: 25px; }
+.food h1 { font-size: clamp(38px, 4vw, 54px); margin: 10px 0; }
+.food .label { justify-content: flex-start; }
+.tabs { border-radius: 40px; background: #e4efe2; padding: 5px; gap: 2px; }
+.tabs button, .add, .line-actions button:not(.primary) {
+  padding: 11px 16px; font-weight: 650; font-size: 15px; border-radius: 28px;
+}
+.tabs [aria-pressed=true] { background: var(--green); color: white; }
+.search { background: #ffedc8; padding: 22px; border-radius: 20px; }
+.search input[type=search] { margin-top: 0; border-radius: 28px; padding-left: 20px; }
+.search .primary, .line-actions .primary { margin: 0; }
+.food .surface { padding: 24px 30px; margin: 14px 0; }
+.food .surface h2 { font-size: 23px; }
+.food-row { padding: 16px 0; }
+.food-row + .food-row, .surface > p + .food-row { border-top: 1px solid var(--line); }
+.food .surface > p + .food-row { margin-top: 14px; }
+.food .surface .food-row:first-child { padding-top: 0; }
+.food .surface .food-row:last-child { padding-bottom: 0; }
+.food p:not([role=alert]) { margin-top: 5px; color: #50695d; font-size: 15px; }
+.food small { color: #993e1f; font-weight: 700; }
+.food .add, .line-actions button:not(.primary) { background: #e4efe2; }
+.food .add:hover, .line-actions button:not(.primary):hover { background: #d1e5ca; }
+.line-actions { flex-wrap: wrap; gap: 8px; }
+.line-actions button:not(.primary) { font-size: 14px; padding: 11px 14px; }
+.food .line-actions:has(.primary) { margin-top: 20px; }
+@media (max-width: 720px) {
+  nav { gap: 14px; }
+  nav .pill { padding: 9px 13px; }
+  .food .surface { padding: 19px 16px; }
+  .food-row { gap: 9px; }
+  .food .surface h2 { font-size: 20px; }
+  .food .add { padding: 11px 18px; }
+  .food p:not([role=alert]) { font-size: 14px; }
+  .search { gap: 6px; padding: 11px; }
+  .search .primary { padding: 14px; }
+  .tabs button { font-size: 14px; padding: 10px 12px; }
+  .line-actions button:not(.primary) { padding: 11px; }
+}

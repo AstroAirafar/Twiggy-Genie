@@ -106,6 +106,19 @@ test('independent browser contexts retain separate profiles and sessions', async
       await client.getByRole('button', { name: 'Save profile' }).click();
       await expect(client.getByText('No budget set')).toBeVisible();
     }
+    const local = await page.request.post('/api/dishes/search', { data: {} });
+    const pick = (await local.json()).dishes[0].dish;
+    const original = await page.request.post('/api/cart/items', { data: { dish_id: pick.id } });
+    expect(original.status()).toBe(200);
+    const line = (await original.json()).items[0].line_id;
+    expect((await (await other.request.get('/api/cart')).json()).items).toEqual([]);
+    expect((await other.request.delete('/api/cart/items/' + line)).status()).toBe(404);
+    const { confirmation_id } = await (await page.request.post('/api/orders/preview', { data: {} })).json();
+    expect((await other.request.post('/api/orders/place', { data: { confirmation_id } })).status()).toBe(404);
+    const { order } = await (await page.request.post('/api/orders/place', { data: { confirmation_id } })).json();
+    expect((await other.request.get('/api/orders/' + order.order_id)).status()).toBe(404);
+    expect((await other.request.post('/api/orders/' + order.order_id + '/cancel', { data: {} })).status()).toBe(404);
+    expect((await (await other.request.get('/api/orders')).json()).orders).toEqual([]);
     await page.reload();
     await expect(page.getByText('None recorded')).toBeVisible();
     await expect(page.locator('dd').first()).toHaveText('Pune');
@@ -117,4 +130,54 @@ test('independent browser contexts retain separate profiles and sessions', async
   } finally {
     await second.close();
   }
+});
+
+test('browser cart survives refresh and login, requests second confirmation and preserves cancellation', async ({ page }) => {
+  const account = person('Neha');
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
+  async function capture(step: string) {
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (process.env.CAPTURE_PHASE3 === '1') {
+      const path = join(resourceRoot, 'Screenshots', 'Phase3', test.info().project.name + '-' + step + '.png');
+      await page.screenshot({ path, fullPage: true, animations: 'disabled' });
+    }
+  }
+  await register(page, account);
+  await page.getByLabel('Vegetarian').check();
+  await page.getByLabel('Delivery address').fill('8 Garden Street');
+  await click('Save profile');
+  await page.getByRole('link', { name: 'Order food' }).click();
+  await page.getByLabel('Find food').fill('Mysore Masala Dosa');
+  await click('Search');
+  const dish = page.getByText('Mysore Masala Dosa · ₹343', { exact: true }).first();
+  await expect(dish).toBeVisible();
+  await dish.locator('../..').getByRole('button', { name: '+ Add' }).click();
+  await expect(page.getByRole('heading', { name: 'My cart' })).toBeVisible();
+  await click('Increase');
+  await expect(page.getByText('2 × ₹343', { exact: false })).toBeVisible();
+  await page.reload();
+  await page.getByRole('button', { name: /Cart · ₹686/ }).click();
+  await capture('cart');
+  await click('Log out');
+  await page.getByRole('link', { name: 'Log in' }).click();
+  await page.getByLabel('Email').fill(account.email);
+  await page.getByLabel('Password').fill(account.password);
+  await click('Log in');
+  await page.getByRole('link', { name: 'Order food' }).click();
+  await page.getByRole('button', { name: /Cart · ₹686/ }).click();
+  for (let quantity = 3; quantity <= 6; quantity++) {
+    await click('Increase');
+    await expect(page.getByText(quantity + ' × ₹343', { exact: false })).toBeVisible();
+  }
+  await click('Preview order');
+  await expect(page.getByRole('heading', { name: 'Review order' })).toBeVisible();
+  await click('Confirm order');
+  await expect(page.getByRole('alert')).toContainText('exceeds ₹2,000');
+  await capture('reconfirm');
+  await click('Confirm again');
+  await click('Cancel order');
+  await expect(page.getByRole('heading', { name: /CANCELLED/ })).toBeVisible();
+  await capture('orders');
+  await click('Refresh orders');
+  await expect(page.getByText(/PLACED → .*CANCELLED/)).toBeVisible();
 });

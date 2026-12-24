@@ -3,8 +3,8 @@ import type { Connection } from '@twiggy/db';
 
 const fields = 'address, city, lat, lng, estimated, diet, allergens, budget, version';
 
-export async function readProfile(db: Connection, owner: string) {
-  const { rows } = await db.query('SELECT ' + fields + ' FROM profiles WHERE owner_id = $1', [owner]);
+export async function readProfile(db: Connection, owner: string, lock = false) {
+  const { rows } = await db.query('SELECT ' + fields + ' FROM profiles WHERE owner_id = $1' + (lock ? ' FOR SHARE' : ''), [owner]);
   return rows.length ? profile.parse(rows[0]) : null;
 }
 

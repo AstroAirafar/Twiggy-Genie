@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { Genie } from './genie/Genie.tsx';
+import { Food } from './Food.tsx';
 import { AuthForm } from './AuthForm.tsx';
 import { ProfilePage } from './Profile.tsx';
 import { useAccount } from './account.ts';
@@ -23,26 +25,31 @@ export function App() {
     window.addEventListener('hashchange', navigate);
     return () => window.removeEventListener('hashchange', navigate);
   }, []);
-  const accountPage = ['#profile', '#edit', '#login', '#signup'].includes(route);
+  const chatting = route === '#genie' && !!account?.profile && !state.isError;
+  const accountPage = ['#genie', '#profile', '#edit', '#food', '#login', '#signup'].includes(route);
   useEffect(() => {
-    document.title = 'Twiggy Genie · ' + (accountPage ? 'Account' : 'City guide');
+    document.title = 'Twiggy Genie · ' + (chatting ? 'Ask Genie' : route === '#food' ? 'Food' : accountPage ? 'Account' : 'City guide');
     document.querySelector('main')?.focus({ preventScroll: true });
-  }, [route, accountPage]);
+  }, [route, accountPage, chatting]);
   const guide = useRef<HTMLDialogElement>(null);
   const city = names[index]!;
   const cuisines = Object.entries(cities[city]);
   const venues = cuisines.reduce((sum, [, n]) => sum + n, 0);
 
   return (
-    <div className="page">
+    <div className={chatting ? 'page chatting' : 'page'}>
       <header>
         <a className="brand" href="#"><img src="/genie.svg" alt="" />Twiggy Genie</a>
-        <Status />
+        {!chatting && <Status />}
         <nav aria-label="Account">
           {state.isPending ? <span>Checking session…</span> : state.isError ? (
             <button onClick={() => void state.refetch()}>Retry sign-in check</button>
           ) : account ? (
             <>
+              {account.profile && <>
+                {!chatting && <a className="genie-link" href="#genie">Ask Genie</a>}
+                <a href="#food">Order food</a>
+              </>}
               <a href="#profile" className="pill">My profile</a>
               <button disabled={logout.isPending} onClick={() => logout.mutate()}>
                 {logout.isPending ? 'Logging out…' : 'Log out'}
@@ -56,11 +63,13 @@ export function App() {
       {logout.error && <p role="alert">{logout.error.message}</p>}
       {state.isError && <p role="alert">Could not load your account. Check the connection and retry.</p>}
       <main tabIndex={-1}>
-        {accountPage ? (
+        {chatting ? <Genie key={account.id + account.profile!.version} account={account} /> : accountPage ? (
           <>
             <a className="back" href="#">← City guide</a>
             {saved && account && <p role="status" className="success">✓ Profile saved</p>}
-            {state.isPending ? <p role="status">Loading account…</p> : state.isError ? null : account ? (
+            {route === '#food' && account?.profile && !state.isError ? (
+              <Food key={account.id + account.profile.version} owner={account.id} profile={account.profile} />
+            ) : state.isPending ? <p role="status">Loading account…</p> : state.isError ? null : account ? (
               <ProfilePage key={account.id + route + (account.profile?.version ?? 0)}
                 account={account} editing={route === '#edit'} initialCity={city}
                 onSave={async profile => {
@@ -87,9 +96,12 @@ export function App() {
                   <h1 id="city">A taste of<br /><em>{city}.</em></h1>
                   <p className="stats">{venues} restaurants <b>·</b> {venues * 25} dishes <b>·</b> {cuisines.length} cuisines</p>
                 </div>
-                <button className="primary" onClick={() => guide.current?.showModal()}>
+                <div className="guide-actions">
+                <a href={account?.profile ? '#genie' : account ? '#profile' : '#login'} className="primary">Ask Genie <span>✦</span></a>
+                <button className="text" onClick={() => guide.current?.showModal()}>
                   Explore cuisines <span aria-hidden="true">↗</span>
                 </button>
+                </div>
               </div>
               <img className="art" src="/thali.svg" alt="" />
             </section>
@@ -112,7 +124,7 @@ export function App() {
           </>
         )}
       </main>
-      <footer>City guide preview <span>·</span> Ordering is coming soon</footer>
+      {!chatting && <footer>Twiggy Genie <span>·</span> Simulated orders and delivery</footer>}
       <dialog ref={guide} aria-labelledby="cuisine-title">
         <button className="close" aria-label="Close" onClick={() => guide.current?.close()}>×</button>
         <div className="label">Cuisine guide</div>

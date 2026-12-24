@@ -1,0 +1,129 @@
+import { useEffect, useState } from 'react';
+import type { Action, Choice, Order, Review, Thread, Trace } from '@twiggy/contracts/genie';
+import { Icon, BagArt } from './Icons.tsx';
+
+export type Act = (action: Action) => void;
+export const money = (n: number) => '₹' + n.toLocaleString('en-IN');
+const readable = (value: string) => value.replaceAll('_',' ');
+function Diet({ item }: { item: { veg_type: string; jain_friendly: boolean } }) {
+  return <span className={'diet-mark ' + item.veg_type}>{item.jain_friendly ? 'Jain' :
+    item.veg_type === 'veg' ? 'Veg' : item.veg_type === 'egg' ? 'Egg' : 'Non-veg'}</span>;
+}
+
+export function Dishes({ rows, act, swap }: { rows: Choice[]; act: Act; swap?: string }) {
+  const [all, show] = useState(false);
+  if (!rows.length) return <p className="no-matches">No matching dishes for these filters.</p>;
+  return <>
+    <div className="finds">
+      {rows.slice(0,all ? rows.length : 4).map(({ restaurant: r, dish: d }, i) =>
+        <article className="dish-card" key={d.id}>
+          <button className="venue" onClick={() => act({ kind:'menu',restaurant_id:r.id })}>
+            <span>{r.name} ↗</span><span>★ {r.rating}</span>
+          </button>
+          <div className="g-meta">{r.cuisine} · {r.is_open ? 'Open' : 'Closed'} · {d.eta_minutes} min</div>
+          <h3><span>{i+1}.</span> {d.name}</h3>
+          <div className="g-spec"><Diet item={d} /> <span>★ {d.rating}</span>
+            <span><Icon name="spice" /> {d.spice_level}/5</span><span>{d.prep_minutes} min prep</span></div>
+          <div className="g-meta">{d.allergens.length ? 'Contains ' + readable(d.allergens.join(', ')) : 'No listed allergens'}</div>
+          <div className="dish-foot"><strong>{money(d.price)}</strong>
+            {d.eligible ? <button className="g-add" onClick={() => act(swap
+              ? { kind:'replace', line_id:swap, dish_id:d.id } : { kind:'add', dish_id:d.id })}>
+              {swap ? 'Swap in' : 'Add'} <Icon name={swap ? 'swap' : 'plus'} /></button> :
+              <small>{d.reasons.map(reason => ({ CLOSED:'Closed', DIET:'Diet conflict', ALLERGEN:'Allergen' })[reason]).join(' · ')}</small>}
+          </div>
+        </article>)}
+    </div>
+    {rows.length > 4 && <button className="more" onClick={() => show(!all)}>{all ? 'Show fewer' : 'Show all ' + rows.length + ' dishes'}</button>}
+  </>;
+}
+
+export function Activity({ traces }: { traces: Trace[] }) {
+  return traces.length ? <details className="activity">
+    <summary>{traces.length} {traces.length === 1 ? 'step' : 'steps'} · {traces.at(-1)!.summary}</summary>
+    {traces.map((t,i) => <div key={i}>
+      <b>{t.name}</b> · {t.error ? 'Failed' : 'Done'} · {t.ms} ms
+      <p>{t.summary}</p>
+      {Object.keys(t.args).length > 0 && <code>{JSON.stringify(t.args)}</code>}
+    </div>)}
+  </details> : null;
+}
+
+export function Confirmation({ review, act }: { review: Review; act: Act }) {
+  const second = review.stage === 'second';
+  const until = Date.parse(review.expires_at);
+  const [now, tick] = useState(Date.now);
+  useEffect(() => {
+    const timer = setTimeout(() => tick(Date.now()), Math.max(0, until - Date.now()));
+    return () => clearTimeout(timer);
+  }, [until]);
+  const expired = until <= now;
+  return <section className={'review-card' + (second ? ' second' : '')} aria-label="Checkout">
+    <h3>{expired ? 'Preview expired' : second ? 'Confirm ' + money(review.total) + ' again?' : 'Review your order'}</h3>
+    {second && <p>Orders over ₹2,000 need a second approval. No order has been placed yet.</p>}
+    {review.items.map(line => <div className="bill-row" key={line.line_id}>
+      <div>{line.dish_name} · {line.quantity} × {money(line.unit_price)}<small>{line.restaurant_name}</small></div>
+      <b>{money(line.line_total)}</b>
+    </div>)}
+    <div className="bill-row"><strong>Total · {review.eta_minutes} min</strong><b>{money(review.total)}</b></div>
+    <p>{[review.destination.address,review.destination.city].filter(Boolean).join(', ')}
+      {review.destination.estimated && ' · City estimate'}</p>
+    <small>Valid until {new Date(review.expires_at).toLocaleTimeString('en-IN')}</small>
+    <div className="g-buttons">
+      <button className="g-action" onClick={() => act({kind:expired ? 'preview' : 'approve'})}>
+        {expired ? 'Refresh preview' : second ? 'Confirm again' : 'Yes, place order'}</button>
+      <button onClick={() => act({ kind:'decline' })}>No, thanks</button>
+      <button onClick={() => act({ kind:'edit' })}>Edit cart</button>
+    </div>
+  </section>;
+}
+
+export function Receipt({ order, act, active }: { order: Order; act: Act; active: boolean }) {
+  const final = ['CANCELLED','DELIVERED'].includes(order.status);
+  return <section className="review-card receipt">
+    <small>Order #{order.order_id.slice(0,8)} · {new Date(order.placed_at).toLocaleString('en-IN')}</small>
+    <h3>Order {readable(order.status.toLowerCase())} · {money(order.total)}</h3>
+    {order.items.map(i => <p key={i.line_id}>{i.quantity} × {i.dish_name} · {i.restaurant_name}</p>)}
+    <small>{order.destination.city} · {order.eta_minutes} min estimate</small>
+    <details><summary>Order timeline</summary>{order.events.map(e => <p key={e.id}>
+      {readable(e.status)} · {new Date(e.occurred_at).toLocaleTimeString()}</p>)}</details>
+    {active && !final && <div className="g-buttons">
+      <button className="g-action" onClick={() => act({kind:'track'})}>Track order</button>
+      <button onClick={() => act({kind:'cancel'})}>Cancel order</button></div>}
+  </section>;
+}
+
+export function CartPanel({ cart,act,close,swap,refresh }: {
+  cart: Thread['cart']; act: Act; close: () => void; swap: (id:string) => void; refresh: () => void;
+}) {
+  return <>
+    <div className="cart-title"><h2><Icon name="bag" /> Your cart</h2>
+      <button aria-label="Refresh cart" onClick={refresh}><Icon name="refresh" /></button>
+      <button className="small-only" aria-label="Close cart" onClick={close}><Icon name="close" /></button>
+    </div>
+    {!cart.items.length ? <div className="empty-bag"><BagArt /><h3>Ready when you are</h3>
+      <p>Pick a dish in the chat and it’ll show up here.</p></div> :
+      <div className="g-lines">{cart.items.map(line => <article key={line.line_id}>
+        <small>{line.restaurant_name}</small>
+        <div className="cart-name"><b>{line.dish_name}</b><strong>{money(line.line_total)}</strong></div>
+        <div className="g-spec"><Diet item={line} />{money(line.unit_price)} each</div>
+        {!!line.reasons.length && <small className="warn">{line.reasons.join(' · ')}</small>}
+        <div className="line-tools">
+          <div className="stepper"><button aria-label={'Decrease ' + line.dish_name} onClick={() => act(line.quantity === 1
+            ? {kind:'remove',line_id:line.line_id} : {kind:'set',line_id:line.line_id,quantity:line.quantity-1})}>−</button>
+            <b>{line.quantity}</b><button aria-label={'Increase ' + line.dish_name}
+              onClick={() => act({kind:'set',line_id:line.line_id,quantity:line.quantity+1})}>+</button></div>
+          <button onClick={() => swap(line.line_id)}><Icon name="swap" /> Swap</button>
+          <button aria-label={'Remove ' + line.dish_name} onClick={() => act({kind:'remove',line_id:line.line_id})}><Icon name="trash" /></button>
+        </div>
+      </article>)}</div>}
+    <div className="cart-bottom">
+      {cart.limit && <p>Order limit · {cart.limit.inclusive ? 'up to' : 'under'} {money(cart.limit.amount)}</p>}
+      {cart.default_budget !== null && <p className={cart.budget_conflict ? 'warn' : ''}>Saved budget · {money(cart.default_budget)}</p>}
+      {cart.items.length > 0 && <>
+        <p><Icon name="clock" /> Estimated delivery · {cart.eta_minutes} min</p>
+        <div className="g-total"><span>Total</span><strong>{money(cart.total)}</strong></div>
+        <button className="g-action" onClick={() => act({kind:'preview'})}>Review order <Icon name="arrow" /></button>
+      </>}
+    </div>
+  </>;
+}

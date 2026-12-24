@@ -34,7 +34,7 @@ test('liveness stays up during a database outage and readiness recovers', async 
   assert.equal(ready.status, 200);
   assert.equal(ready.headers.get('cache-control'), 'no-store');
   assert.deepEqual(await ready.json(), { status: 'ready', database: 'connected' });
-  assert.equal((await get('/mcp')).status, 404);
+  assert.equal((await get('/unknown')).status, 404);
 });
 
 test('configured PostgreSQL accepts a real query', async t => {

@@ -149,7 +149,8 @@ export function ProfilePage({ account, editing, initialCity, onSave }: Props) {
               <dd>{profile.budget == null ? 'No budget set' : '₹' + profile.budget.toLocaleString('en-IN')}</dd>
             </dl>
             <div className="actions">
-              <a className="primary" href="#edit">Edit profile</a>
+              <a className="primary" href="#genie">Chat with Genie <span>↗</span></a>
+              <a href="#edit">Edit profile</a>
               <a href="#">City guide</a>
             </div>
           </>

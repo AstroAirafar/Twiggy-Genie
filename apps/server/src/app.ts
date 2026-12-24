@@ -1,7 +1,7 @@
-import express, { type Router } from 'express';
+import express, { type RequestHandler, type Router } from 'express';
 import { health, readiness } from '@twiggy/contracts';
 
-export function createApp(ping: () => Promise<void>, api?: Router, webRoot?: string) {
+export function createApp(ping: () => Promise<void>, api?: Router, webRoot?: string, mcp?: RequestHandler) {
   const app = express();
   app.disable('x-powered-by');
 
@@ -20,6 +20,7 @@ export function createApp(ping: () => Promise<void>, api?: Router, webRoot?: str
     res.json(readiness.parse({ status: 'ready', database: 'connected' }));
   });
 
+  if (mcp) app.all('/mcp', mcp);
   if (api) app.use('/api', api);
   if (webRoot) app.use(express.static(webRoot));
   app.use((_req, res) => {

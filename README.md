@@ -1,6 +1,6 @@
 # Twiggy Genie
 
-A six-city food guide with a PostgreSQL catalog, email and password accounts, personal delivery and food preferences, and independent evaluation identities. Ordering, the application MCP endpoint and Genie conversations are planned.
+A six-city food ordering simulator built with React, Express and PostgreSQL. Diners and independent evaluation users can search real catalog records, manage a cart, confirm orders and track delivery. Genie uses Vertex AI Gemini and the authenticated MCP endpoint for conversational ordering. Both have been verified locally.
 
 ## Run locally
 
@@ -18,6 +18,42 @@ Shell variables take precedence. An optional external file can live at `Local/en
 
 Choose **Sign up** with a disposable email and a password of at least eight characters. There are no shared logins. Save a city, address, diet, allergens and optional rupee budget. Supply both coordinates, use browser location or leave both blank for a labelled city estimate. Open **My profile** to edit. Refresh, log out and log in to check persistence.
 
+After saving a profile, choose **Order food**. Search, open a full menu, add or swap a dish and review the cart. **Preview order** shows the destination, price, ETA and expiry. Use **Orders** to refresh progress or cancel an active delivery. All orders are simulated.
+
+## Chat with Genie
+
+Open **Ask Genie** or **Chat with Genie** after saving your profile. Try “Show me vegetarian food under ₹400”, then “Make it spicy”, “Add the second one” and “Make it two”. The live cart also has quantity, swap, remove and refresh controls. Expand an activity entry to see what the backend actually checked. **History** reopens an earlier conversation. **New chat** starts a new discussion for the same shopping cart.
+
+Use **Review order** to see the destination, quantities, prices, total, ETA and expiry. Confirm the displayed preview or decline to keep editing. Above ₹2,000 the application asks again. An edit generates a new preview when appropriate. **Track order** checks the latest status and **Cancel order** requests cancellation. This simulator does not take payment.
+
+### Vertex AI setup
+
+The backend uses the [Google Gen AI SDK](https://googleapis.github.io/js-genai/) with Vertex AI. Use an authorized Cloud project with model access and [Application Default Credentials](https://cloud.google.com/docs/authentication/application-default-credentials). On a new developer machine without ADC, sign in with `gcloud auth application-default login`. Keep an existing working ADC setup. Store the following settings in the private server environment. The model and location must be available together.
+
+```dotenv
+GOOGLE_GENAI_USE_VERTEXAI=true
+GOOGLE_CLOUD_PROJECT=your-project-id
+GOOGLE_CLOUD_LOCATION=global
+MODEL_ID=gemini-3.5-flash-lite
+```
+
+No Developer API key is required. Keep ADC files and session credentials outside Git and the browser. Chat sends message text, recent conversation, relevant preferences and compact tool results to Vertex AI. The saved street address, coordinates and checkout credentials are excluded from model context. Avoid putting secrets in free text. Each live test can incur charges. The ordinary verification suite works offline with local fixtures, a local database, the supplied archive and installed dependencies.
+
+```powershell
+npm.cmd run check:gemini -- --live
+npm.cmd run test:genie:live
+# Optional focused run
+$env:GENIE_CASES='combined,compound'
+npm.cmd run test:genie:live
+Remove-Item Env:GENIE_CASES
+# Opt in to one real browser conversation after building
+npm.cmd run build
+$env:GENIE_WEB_LIVE='1'
+try { npm.cmd run test:genie:web } finally { Remove-Item Env:GENIE_WEB_LIVE }
+```
+
+The live suite uses isolated synthetic users. Run it separately from CI. Local verification covers discovery, streamed replies, references, conflict handling, approval, tracking and cancellation. Free-form model responses can vary. The official agent evaluation, long-term ordering preferences, pushed status changes and hosted verification remain future work.
+
 ## Evaluation contract
 
 Send `POST /api/eval/token` without cookies. Every successful call creates a new identity and returns exactly `{"token":"..."}`. Use the token as a bearer credential on `GET /api/me` to inspect the profile. Each token is private.
@@ -29,7 +65,80 @@ $result = Invoke-RestMethod -Method Post -Uri "$base/api/eval/token" -ContentTyp
 Invoke-RestMethod -Uri "$base/api/me" -Headers @{Authorization = "Bearer $($result.token)"}
 ```
 
-Supported diets are `veg`, `jain`, `eggetarian` and `nonveg`. Supply one of the six catalog cities and an allergen array, which may be empty. Omitted budgets remain unset. `GET /api/profile` and `PUT /api/profile` read and replace only the authenticated profile. The bearer resolver is ready to reuse when `/mcp` is implemented.
+Supported diets are `veg`, `jain`, `eggetarian` and `nonveg`. Supply one of the six catalog cities and an allergen array, which may be empty. Omitted budgets remain unset. `GET /api/profile` and `PUT /api/profile` read and replace only the authenticated profile. Send the same bearer on every `/mcp` request. Only evaluation credentials can access these tools.
+
+## Commerce API
+
+Use a signed-in browser session or an evaluation bearer token. All paths below start with `/api`. Send JSON for mutations and searches. The [PowerShell demo](scripts/commerce-demo.ps1) runs the complete sequence with a fresh evaluation identity. From a local preview run `.\scripts\commerce-demo.ps1 -Base http://127.0.0.1:4173`. For `npm start` use port 3000.
+
+| Method and path | Input and result |
+|---|---|
+| `POST /restaurants/search`, `POST /dishes/search` | Optional [filters](packages/contracts/src/commerce.ts). Returns restaurants with matching dishes or individual dish and venue pairs. |
+| `GET /restaurants/:id/menu` | All 25 variants, original attributes, availability, ETA and eligibility reasons |
+| `GET /cart`, `DELETE /cart` | View or clear the current cart and its order limit |
+| `POST /cart/items` | `{"dish_id":"D0001","quantity":2}` adds or increments a line |
+| `PATCH /cart/items/:line_id` | `{"quantity":3}` sets the exact quantity |
+| `PUT /cart/items/:line_id` | `{"dish_id":"D0004"}` swaps atomically and keeps quantity unless specified |
+| `DELETE /cart/items/:line_id` | Remove this line |
+| `PUT /cart/budget` | `{"limit":{"amount":300,"inclusive":false}}` means strictly under ₹300. Inclusive is the default. Use `{"limit":null}` to remove it. |
+| `POST /orders/preview` | `{}` or an expected `cart_version`. Returns the priced cart, destination, ETA, expiry, `confirmation_id` and `additional_confirmation`. |
+| `POST /orders/place` | `{"confirmation_id":"<uuid>"}` returns `PLACED` with an order or `RECONFIRM_REQUIRED` with a second token. |
+| `GET /orders`, `GET /orders/:id` | Personal history or an individual snapshot with timestamped events |
+| `POST /orders/:id/cancel` | Cancel a pending order. Terminal orders retain their status. |
+
+Search defaults to the profile city and open venues. For example, `{"city":"Bengaluru","diet":"veg","under_price":300,"min_spice":3,"max_eta_minutes":30,"exclude_allergens":["peanut"]}` applies every dish condition to one row. Use `max_price` for an inclusive cap or `is_open:false` to inspect closed venues. Search can narrow the profile diet and exclusions. Full menus also show incompatible dishes with reasons. Travel minutes equal the ceiling of Haversine kilometres times three, added to preparation time. The cart uses the latest item ETA.
+
+Cart changes return `items`, `version`, `total`, `currency`, `eta_minutes` and budget information. Explicit limits apply to the full total and may be supplied with an edit. A saved budget conflict requires a decision before preview. To continue for this order, send `{"accept_default_overrun":true}` at preview. Explicit limits still apply.
+
+A preview lasts ten minutes. A changed cart, profile or price needs a fresh review. Above ₹2,000, obtain a separate approval and resend the same `confirmation_id` together with the returned `second_token`. Retrying the first request cannot complete the order. To decline, send the ID with `"decline":true`. Each preview can place at most one order. Failures return a `code` and `message`.
+
+The simulator progresses through `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`. `ORDER_STEP_MS` defaults to 5000 per transition. This demo interval leaves the delivery ETA unchanged. `CANCELLED` ends progression.
+
+## MCP server
+
+The application exposes all eight commerce tools over [Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http). Use `http://127.0.0.1:3000/mcp` in development or `http://127.0.0.1:4173/mcp` for the managed preview. To reproduce that preview port in an independent checkout, build, set `$env:PORT='4173'` and run `npm.cmd start`. Open a second PowerShell terminal for client commands. Use the same base URL to create the token and call MCP. No browser signup, Gemini key or OAuth client is needed.
+
+### Connect with the TypeScript SDK
+
+From the repository root, run the evaluation snippet above in this terminal. For the managed preview set `$base` to `http://127.0.0.1:4173` before running it. The client negotiates a version, discovers tools and exposes their descriptions and schemas. This example prints the schemas and an empty cart without echoing the credential.
+
+```powershell
+$env:MCP_URL = "$base/mcp"
+$result.token | node --input-type=module -e "import {readFileSync} from 'node:fs'; import {connectMcp} from './apps/server/src/mcp/client.ts'; const c=await connectMcp(new URL(process.env.MCP_URL),readFileSync(0,'utf8').trim()); try {console.log(JSON.stringify(c.tools,null,2));console.log((await c.call('view_cart')).data)} finally {await c.close()}"
+npm.cmd run demo:mcp
+```
+
+The demo creates a separate test user and submits scripted approvals. It defaults to port 4173 and reads `MCP_URL` from the shell. The optional CLI demo and manual Inspector runs create persistent evaluation records. Use a fresh token for each independent scenario.
+
+### Inspector 2.20.0
+
+1. Install the [official Inspector](https://github.com/modelcontextprotocol/inspector) once with `npm.cmd install --no-audit --no-fund --prefix ../Resources/Local/inspector --save-exact @modelcontextprotocol/inspector@2.20.0`. If using `TWIGGY_RESOURCES`, change the prefix accordingly. The application and automated tests run without Inspector.
+2. In its own terminal run `npm.cmd run inspector`. The launcher uses a temporary server catalog and memory-only OAuth storage. Inspector writes custom headers to that catalog during the session. Normal exit removes the catalog. After a forced stop, check the `twiggy-inspector-*` directory in your system temp folder for saved headers. Use disposable evaluation credentials. If a browser does not open, use the full local link it prints. Keep the Inspector link private.
+3. In **Servers** choose **Add Servers → + Add manually**. Enter `twiggy-local`, select **Streamable HTTP** and enter your MCP URL. Click **Add**. Leave **Protocol Era** at **Legacy** for the initialize handshake, or select **Auto** or **Modern** to use discovery.
+4. On that server row, open **Settings → Custom Headers → + Add Header**. Enter `Authorization` as the key. In the token terminal, run `Set-Clipboard -Value ("Bearer " + $result.token)`, paste into **Value**, then clear the clipboard with `Set-Clipboard -Value ' '`. Avoid a shared or synced clipboard. Close settings with Escape. Toggle the server on. Updating headers requires reconnecting.
+5. Open **Tools**. The list fills automatically. Check the **Protocol** pane for `TOOLS/LIST`. Select a tool, switch on **Edit as JSON**, replace the entire argument object and click **Execute Tool**. For no arguments use `{}`. Read **Structured Output** for success or **Tool Error** for failure. Follow the table in order. Substitute values from your own latest results.
+6. To disconnect, return to **Servers**, switch the row off and stop Inspector with Ctrl+C. Keep token values and the Inspector URL out of logs and screenshots.
+
+| Tool | Example arguments | Structured result |
+|---|---|---|
+| `search_restaurants` | `{"restaurant_name":"Chaat Hub 1","max_price":500}` | `restaurants[]` with restaurant, matching dishes and estimate flag |
+| `get_menu` | `{"restaurant_id":"R001"}` | Restaurant and 25 dishes with prices, diet, allergens, spice, ratings, prep, ETA, eligibility and reasons |
+| `add_to_cart` | `{"dish_id":"D0001","quantity":1}` | Versioned cart, items, line IDs, totals, limit and notices |
+| `view_cart` | `{}` | Same cart, including `destination`, `currency`, `eta_minutes` and `budget_conflict` |
+| `preview_order` | `{}` | Cart plus `confirmation_id`, `expires_at` and `additional_confirmation` |
+| `place_order` | `{"confirmation_id":"<preview UUID>"}` | `PLACED` with `order`, `RECONFIRM_REQUIRED` with second token and total, or `DECLINED` |
+| `track_order` | `{"order_id":"<order.order_id>"}` | Status, items, total, ETA, placement time and ordered events |
+| `cancel_order` | `{"order_id":"<order.order_id>"}` | Updated order. Repeat cancellation returns the existing terminal status |
+
+Search and menus accept flat `query`, `restaurant_name`, `dish_name`, `city`, `cuisine`, `diet`, `veg_type`, `jain_friendly`, `exclude_allergens`, `min_price`, `max_price`, `under_price`, `price_band`, `min_restaurant_rating`, `min_dish_rating`, `spice_level`, `min_spice`, `max_spice`, `max_eta_minutes` and `is_open` fields. Prices are numeric INR. Search defaults to open venues in the profile city. Menus preserve incompatible choices with reasons. `max_price` is inclusive and `under_price` is strict.
+
+For `add_to_cart`, omitting `action` adds a dish with a default count of one. To edit a line, use `{"action":"set","line_id":"<UUID>","quantity":2}`, `{"action":"replace","line_id":"<UUID>","dish_id":"D0004"}` or `{"action":"remove","line_id":"<UUID>"}`. Refresh line IDs after replacement. `{"action":"budget","limit":{"amount":500,"inclusive":false}}` sets a strict whole-cart limit. Use `null` to remove the limit or `{"action":"clear"}` to empty the cart. For concurrent edits pass `cart_version` equal to the last returned `version`.
+
+With the example profile, the first preview includes `{"total":343,"currency":"INR","eta_minutes":37,"additional_confirmation":false}` (excerpt). Review the destination and amount before confirming. Use the returned ID within ten minutes. To cancel an active order, act before delivery. An already delivered order stays delivered. Retry with a new order if necessary.
+
+To exercise the higher boundary, create a fresh profile with `budget` set to 3000, reconnect with its token and add `{"dish_id":"D0001","quantity":5}` then `{"dish_id":"D0004"}`. Preview and approve once. Expect `{"code":"RECONFIRM_REQUIRED","confirmation_id":"<same UUID>","second_token":"<new UUID>","total":2001}`. After a second distinct approval, call `place_order` with `{"confirmation_id":"<same UUID>","second_token":"<new UUID>"}`. Repeating the first call leaves the order pending. At exactly ₹2,000 only the initial approval is needed. If the saved default is exceeded, ask before previewing with `{"accept_default_overrun":true}`. An explicit cart limit still applies.
+
+All eight tools declare [input and output schemas](https://modelcontextprotocol.io/specification/2026-07-28/server/tools). Success carries `structuredContent` and matching text JSON. Business failures set `isError` and provide text JSON such as `{"code":"ALLERGEN","message":"Lemon Rice (Regular) contains an excluded allergen."}`. SDK validation failures may contain plain text. The client returns `data` or `error` with `durationMs`. Handle transport and protocol exceptions separately.
 
 ## Verification
 
@@ -40,16 +149,19 @@ Supported diets are `veg`, `jain`, `eggetarian` and `nonveg`. Supply one of the 
 | `npm run data:verify` | ZIP digest, JSON and CSV parity, IDs, menus, city totals and 40 original sample intents |
 | `npm run db:verify` | Every restaurant and dish field in PostgreSQL against the source JSON |
 | `npm test` | Fresh database, migrations, seeding, authentication, ownership, profiles, evaluation and health checks |
+| `npm run test:commerce` | Isolated PostgreSQL commerce suite including all 40 intent inputs, concurrency and simulated time |
 | `npm run test:browser` | Built app in desktop, tablet and mobile viewports. Set `TEST_MODE=dev` for Vite. |
-| `npm run test:restart` | Optional Windows check for the managed local preview on port 4173. Briefly restarts the sibling local PostgreSQL installation. |
+| `npm run test:restart` | Optional Windows check for the managed local preview on port 4173. Restarts the managed preview and local PostgreSQL installation. Checks real-time delivery, pending confirmation recovery and cancellation. |
+| `npm run test:mcp` | Real MCP integration and the 40 supplied intent fixtures in isolated databases |
+| `npm run test:rehearsal` | 15 proposed ordering scenarios using fresh evaluation identities |
+| `npm run demo:mcp` | Complete live local SDK demonstration against a running preview or MCP_URL |
+| `npm run inspector` | Launch the external Inspector web UI |
 | `npm run check:mcp` | Separate local Streamable HTTP discovery and typed ping |
+| `npm run test:genie` | Controller fixtures with real HTTP, MCP and isolated PostgreSQL |
+| `npm run test:genie:web` | Compiled web app with an offline model on three viewport sizes by default |
+| `npm run test:genie:live` | Explicit live Vertex conversations with isolated PostgreSQL and real MCP |
 | `npm run check:gemini` | Offline function declaration and simulated stream with the Gemini SDK |
 
-Use a local test role with `CREATEDB` for backend and browser tests. Both suites create and drop their own randomly named databases. Use Edge on Windows or install Chromium elsewhere with `npx playwright install --with-deps chromium`. Keep port 3100 free for production tests and 3000 and 5173 for development. CI supplies PostgreSQL, a disposable secret and the archive. The optional MCP Inspector diagnostic is `npm run check:mcp -- --serve`. The optional live Gemini probe needs an authorized `GEMINI_API_KEY`.
-
-## AI usage log
-
-- 22 December 2026, Phase 1. Codex assisted with workspace setup, illustrations, dependency checks, tests, documentation and resource separation.
-- 22 December 2026, Phase 2. Codex assisted with migrations, catalog comparison, Better Auth, user profiles, token resolution, UI and local verification. The Gemini check used an offline fixture. Ordering evaluations remain pending.
+Use a local test role with `CREATEDB` for backend and browser tests. Both suites create and drop their own randomly named databases. Use Edge on Windows or install Chromium elsewhere with `npx playwright install --with-deps chromium`. Keep port 3100 free for production tests and 3000 and 5173 for development. CI supplies PostgreSQL, a disposable secret and the archive. The isolated `check:mcp` ping diagnostic has no application data. Use the running application for commerce verification. The optional live checks use ADC.
 
 See [Architecture](ARCHITECTURE.md) for data flow and trade-offs.

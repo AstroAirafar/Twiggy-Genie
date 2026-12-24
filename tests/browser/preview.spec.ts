@@ -1,3 +1,4 @@
+import { connectMcp } from '../../apps/server/src/mcp/client.ts';
 import { expect, test } from '@playwright/test';
 
 test('city guide and live service status work in a clean browser', async ({ page, request }) => {
@@ -30,7 +31,15 @@ test('city guide and live service status work in a clean browser', async ({ page
   expect(result).toEqual({ token: expect.any(String) });
   const owner = await request.get('/api/me', { headers: { Authorization: 'Bearer ' + result.token } });
   expect((await owner.json()).profile.budget).toBe(500);
-  expect((await request.post('/mcp')).status()).toBe(404);
+  expect((await request.post('/mcp')).status()).toBe(401);
+  const client = await connectMcp(new URL('/mcp', page.url()), result.token);
+  try {
+    expect(client.tools).toHaveLength(8);
+    const cart = await client.call('view_cart');
+    expect(cart.data).toMatchObject({ total: 0, default_budget: 500 });
+  } finally {
+    await client.close();
+  }
   expect(errors).toEqual([]);
 });
 

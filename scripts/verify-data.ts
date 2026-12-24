@@ -8,18 +8,7 @@ import { strFromU8, unzipSync } from 'fflate';
 import { z } from 'zod';
 import { sampleIntents } from '../evals/intents.ts';
 import cities from '../apps/web/src/cities.json' with { type: 'json' };
-
-const restaurant = z.strictObject({
-  id: z.string(), name: z.string(), city: z.string(), cuisine: z.string(),
-  description: z.string(), lat: z.number(), lng: z.number(), rating: z.number(),
-  open_hours: z.string(), is_open: z.boolean(), price_band: z.int().min(1).max(4),
-});
-const dish = z.strictObject({
-  id: z.string(), restaurant_id: z.string(), name: z.string(),
-  veg_type: z.enum(['veg', 'egg', 'nonveg']), jain_friendly: z.boolean(),
-  spice_level: z.int().min(0).max(5), allergens: z.array(z.string()),
-  price: z.int().positive(), prep_minutes: z.int().positive(), rating: z.number(),
-});
+import { sourceRestaurant as restaurant, dishInfo as dish } from '@twiggy/contracts/commerce';
 
 const path = process.env.DATASET_PATH || join(resourceRoot, 'Dataset', '1797832421911-twiggy_genie_v1.zip');
 const archive = readFileSync(path);
