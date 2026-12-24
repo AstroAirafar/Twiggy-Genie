@@ -1,3 +1,7 @@
+import { languageOf, local, parseWords } from './language.ts';
+import { contextual } from './context.ts';
+import { suggest, statusText } from './suggestions.ts';
+import type { Forecast } from './weather.ts';
 import { aboutMeals, remember } from './memory.ts';
 import type { Meal } from '../commerce/preferences.ts';
 import { ZodError } from 'zod';
@@ -44,17 +48,23 @@ async function milder(intent: Intent, op: Operations, state: State) {
 }
 
 type Params = {
+  forecast?: Forecast;
   meals?: () => Promise<Meal[]>;
   state: State; profile: Profile; action: Action; history: Turn[]; client: ToolClient;
   provider: Provider; emit: Send; disconnected: () => boolean;
 };
 
-export async function runTurn({ meals, state, action, history, client, profile, provider, emit, disconnected }: Params) {
+export async function runTurn({ forecast, meals, state, action, history, client, profile, provider, emit, disconnected }: Params) {
   const start = performance.now();
   const elapsed = () => Math.round(performance.now() - start);
   const metrics = measure(provider.model);
-  const message = label(action);
-  const turn: Turn = { message, text: '', traces: [], metrics };
+  const original=label(action);
+  const language=state.language=action.kind==='message'?languageOf(original,state.language):state.language??'en';
+  const words=parseWords(original);
+  const native=language!=='en';
+  const message=!native && /\b(?:hundred|thousand)\b/i.test(original)?words.text:original;
+  const turn: Turn = { message:original,language,text: '', traces: [], metrics };
+  const localized=(en:string,mix:string,hi:string)=>local(language,en,mix,hi);
   const send: Send = event => {
     if (event.type === 'tool' || event.type === 'text') metrics.firstVisibleMs ??= elapsed();
     emit(event);
@@ -68,8 +78,8 @@ export async function runTurn({ meals, state, action, history, client, profile, 
   const op = operations(client, state, turn, send);
   const pending = !!state.preview;
   const spoken = action.kind === 'message';
-  const approved = action.kind === 'approve' || (spoken && yes.test(message));
-  const declined = action.kind === 'decline' || (spoken && no.test(message));
+  const approved = action.kind === 'approve' || (spoken && (yes.test(message) || native && words.approve));
+  const declined = action.kind === 'decline' || (spoken && (no.test(message) || native && words.decline && (!words.cancel || pending)));
   const wrote = new Set<string>();
   let edited = false;
 
@@ -329,21 +339,43 @@ export async function runTurn({ meals, state, action, history, client, profile, 
   send({ type: 'started' });
   try {
     if (!state.cart || state.cart.profile_version !== profile.version) await op.cart();
-    if (action.kind === 'recall' || (spoken && !declined && aboutMeals(message,
-        pending || state.overrun ? undefined : state.recall))) {
-      say(await remember({ action,state,turn,op,provider,history:await meals?.() ?? [],disconnected }));
+    const reply=(text:string)=>{
+      if(!native)return text;
+      const total=state.cart?.total??0;
+      if(turn.order)return statusText(turn.order.status,language)+' · ₹'+turn.order.total+' · '+turn.order.eta_minutes+' min.';
+      if(declined)return localized(text,'Checkout rok diya.','चेकआउट रोक दिया।');
+      if(state.second)return localized(text,'₹'+total+' ke liye dobara confirm karein?','₹'+total+' के लिए फिर से पुष्टि करें?');
+      if(state.preview)return localized(text,'Total ₹'+total+'. Order kar doon?','कुल ₹'+total+'। ऑर्डर कर दूँ?');
+      if(approved)return localized(text,'Abhi koi preview nahi hai. Kya mangwana hai?','अभी कोई ऑर्डर तैयार नहीं है। क्या मँगवाना है?');
+      if(turn.suggestions?.length)return localized(text,'Pichle order ke options dekhiye.','पिछले ऑर्डर के विकल्प देखें।');
+      if(turn.choices?.length)return localized(text,'Ye options dekhiye.','ये विकल्प देखें।');
+      return localized(text,'Cart ka total ₹'+total+' hai.','कार्ट का कुल ₹'+total+' है।');
+    };
+    const recall=native && (words.last||words.usual);
+    if(spoken && native && words.hold && !declined) {
+      delete state.preview; delete state.second; delete state.overrun; delete state.recall;
+      say(localized('No changes made.','Theek hai, koi badlav nahi kiya.','ठीक है, कोई बदलाव नहीं किया।'));
+    } else if (action.kind === 'recall' || (spoken && !declined && !contextual(words.text) &&
+        (recall || aboutMeals(message,pending || state.overrun ? undefined : state.recall)))) {
+      const text=recall?(words.show?'show my ':'repeat my ')+(words.last?'last order ':'usual ')+words.canonical:message;
+      const answer=await remember({ action,state,turn,op,provider,history:await meals?.() ?? [],disconnected,message:text });
+      say(native && !turn.suggestions?.length && !turn.choices?.length && !state.preview?
+        localized(answer,'Abhi koi matching delivery nahi mili.','अभी कोई सही पिछली डिलीवरी नहीं मिली।'):reply(answer));
     } else {
       delete state.recall;
       const response = await direct();
-      if (response) say(response);
-      else if (spoken) say(await converse() ?? '');
+      if (response) say(reply(response));
+      else if (spoken && (native||contextual(message))) {
+        say(await suggest(message,state,turn,profile,provider,op,meals??(async()=>[]),forecast,disconnected));
+      } else if (spoken) say(await converse() ?? '');
     }
     state.question = turn.text.trim().endsWith('?') ? turn.text : undefined;
   } catch (err) {
     const code = err instanceof Rejection ? err.code : metrics.providerErrors.length ? 'PROVIDER' : 'INTERRUPTED';
     if (code === 'DEFAULT_BUDGET_CONFLICT') {
-      say('Your cart total of ₹' + state.cart!.total + ' exceeds the saved budget of ₹' +
-        state.cart!.default_budget + '. Would you like to review this order anyway?');
+      say(localized('Your cart total of ₹' + state.cart!.total + ' exceeds the saved budget of ₹' +
+        state.cart!.default_budget + '. Would you like to review this order anyway?',
+        'Saved budget se zyada hai. Phir bhi review karein?','बजट से अधिक है। फिर भी समीक्षा करें?'));
       return turn;
     }
     turn.error = code;
@@ -358,8 +390,9 @@ export async function runTurn({ meals, state, action, history, client, profile, 
     const reason = err instanceof Rejection ? err.message : code === 'PROVIDER'
       ? 'Genie couldn’t reach the model. Try again or use Order food to browse manually.'
       : 'I couldn’t verify the last step. Refresh your cart and check Orders before retrying.';
-    send({ type: 'error', text: reason });
-    say((turn.text ? '\n' : '') + reason);
+    const warning=localized(reason,'Yeh step poora nahi hua. Cart aur preferences check karein.','यह चरण पूरा नहीं हुआ। कार्ट और प्राथमिकताएँ जाँचें।');
+    send({ type: 'error', text: warning });
+    say((turn.text ? '\n' : '') + warning);
   } finally {
     metrics.elapsedMs = elapsed();
   }

@@ -2,6 +2,7 @@ import type { Cart, Filters, Preview } from '@twiggy/contracts/commerce';
 import type { Choice, Order, Review, Thread, ThreadInfo, Turn } from '@twiggy/contracts/genie';
 
 export type State = {
+  language?: import('@twiggy/contracts/genie').Language;
   recall?: import('./memory.ts').Recall;
   choices?: Choice[];
   filters?: Filters;

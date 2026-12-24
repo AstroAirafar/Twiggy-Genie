@@ -1,3 +1,7 @@
+import {useVoice} from './Voice.tsx';
+import {readReply} from './speech.ts';
+import {ContextStrip, Picks} from './Picks.tsx';
+import type {Turn} from '@twiggy/contracts/genie';
 import { Tracking, currentOrder } from '../tracking.ts';
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import type { CurrentUser } from '@twiggy/contracts';
@@ -7,7 +11,7 @@ import { Icon } from './Icons.tsx';
 import * as chat from './client.ts';
 import './genie.css';
 
-type Draft = { message: string; text: string; traces: Trace[]; choices?: Choice[]; order?: Order; suggestions?: Suggestion[]; working?: string };
+type Draft = Pick<Turn,"context"|"language"> & { message: string; text: string; traces: Trace[]; choices?: Choice[]; order?: Order; suggestions?: Suggestion[]; working?: string };
 const prompts = [
   ['spice','Something spicy','Find me something spicy under ₹300.'],
   ['clock','Ready in 30 min','What can arrive in 30 minutes?'],
@@ -22,6 +26,7 @@ export function Genie({ account }: { account: CurrentUser }) {
   const [thread, set] = useState<Thread>();
   const [draft, write] = useState<Draft>();
   const [input, type] = useState('');
+  const voice=useVoice(account.id,input,type);
   const [error, warn] = useState('');
   const [swap, replace] = useState<string>();
   const [show, cartOpen] = useState(false);
@@ -40,6 +45,7 @@ export function Genie({ account }: { account: CurrentUser }) {
 
   async function open(id?: string) {
     if (lock.current) return;
+    voice.reset();
     wait(true);
     warn('');
     history.current?.close();
@@ -61,7 +67,8 @@ export function Genie({ account }: { account: CurrentUser }) {
   }, []);
 
   async function act(action: Action) {
-    if (!thread || lock.current || busy) return;
+    if (!thread || lock.current || busy || voice.active) return;
+    voice.reset();
     lock.current = true;
     const controller = new AbortController();
     abort.current = controller;
@@ -87,6 +94,10 @@ export function Genie({ account }: { account: CurrentUser }) {
           case 'error': cartOpen(false); warn(event.text); break;
           case 'done':
             set(event.thread);
+            if(voice.auto && !controller.signal.aborted) {
+              const last=event.thread.turns.at(-1)!;
+              voice.speak(event.thread.turns.length-1,readReply(last),last.language);
+            }
             if (event.thread.review || pending.order || !pending.choices?.length) scroll();
             return;
         }
@@ -116,7 +127,7 @@ export function Genie({ account }: { account: CurrentUser }) {
   }
   const cart = thread?.cart;
   const count = cart?.items.reduce((sum,line) => sum + line.quantity,0);
-  const ready = !draft && !busy && !!thread;
+  const ready = !draft && !busy && !!thread && !voice.active;
   // A reconnect can coincide with a streaming turn. Defer reads until idle,
   // and discard stale responses if the customer has moved on.
   useEffect(() => {
@@ -176,6 +187,7 @@ export function Genie({ account }: { account: CurrentUser }) {
               <img src="/thali.svg" alt="" />
             </div>
             <p>Tell me what sounds good. I’ll check your preferences, budget and delivery time.</p>
+            <Picks ready={ready} act={act}/>
             <div className="starters">{prompts.map(([icon,title,text]) =>
               <button key={title} disabled={!ready} onClick={() => act({kind:'message',text})}>
                 <Icon name={icon} /><span>{title}</span><Icon name="arrow" /></button>)}</div>
@@ -187,19 +199,21 @@ export function Genie({ account }: { account: CurrentUser }) {
           </div>}
         {turns.map((t,i) => <div className="exchange" key={i}>
           <div className="sent">{t.message}</div>
-          <div className="from"><img src="/genie.svg" alt=""/> Genie</div>
+          <div className="from"><img src="/genie.svg" alt=""/> Genie
+            {t!==draft&&voice.replay(i,readReply(t as Turn),t.language)}</div>
           <Activity traces={t.traces} />
           <div className="reply" aria-live={t === draft ? 'polite' : 'off'}>{i === turns.length - 1 && t.text === error ? '' : t.text}
             {t === draft && <span className="thinking">{t.working ? ' ' + t.working : !t.text ? ' Thinking' : ''}<i /></span>}
           </div>
           {t.suggestions && <fieldset disabled={!ready}><Suggestions cards={t.suggestions} act={act}
             active={i === turns.length-1} /></fieldset>}
-          {t.choices && <fieldset disabled={!ready}><Dishes rows={t.choices} act={act} swap={swap} /></fieldset>}
+          {t.context && <ContextStrip info={t.context}/>}
+          {t.choices && <fieldset disabled={!ready}><Dishes rows={t.choices} reasons={t.context?.reasons} act={act} swap={swap} /></fieldset>}
           {t.order && lastReceipt.get(t.order.order_id) === i &&
             <fieldset id={'receipt-'+t.order.order_id} disabled={!ready}>
               <Receipt order={currentOrder(t.order,live.orders)} active act={act} /></fieldset>}
         </div>)}
-        {ready && thread?.review && <Confirmation review={thread.review} act={act} />}
+        {ready && thread?.review && <Confirmation review={thread.review} language={thread.turns.at(-1)?.language} act={act} />}
         {ready && thread?.overrun && <div className="g-buttons"><button className="g-action"
           onClick={() => act({kind:'approve'})}>Review anyway</button>
           <button onClick={() => act({kind:'decline'})}>Stay within budget</button></div>}
@@ -210,16 +224,19 @@ export function Genie({ account }: { account: CurrentUser }) {
           <button aria-label="Stop swapping" onClick={() => replace(undefined)}><Icon name="close" /></button></div>}
         {!!cart && <button className="mobile-cart" onClick={() => cartOpen(true)}>
           <Icon name="bag" /> View cart ({count}) <b>{money(cart.total)}</b></button>}
+        {voice.controls}
         <form className="composer" onSubmit={submit}>
-          <textarea ref={composer} aria-label="Message Genie" rows={1} maxLength={4000}
+          <textarea ref={composer} aria-label="Message Genie" rows={1} maxLength={4000} readOnly={voice.active}
             placeholder="Ask Genie about food…" value={input} onChange={e => type(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault(); if (ready) e.currentTarget.form?.requestSubmit();
             } }} />
+          {!draft&&voice.mic}
           {draft ? <button type="button" aria-label="Stop response" onClick={() => abort.current?.abort()}><Icon name="close" /></button> :
             <button type="submit" aria-label="Send message" disabled={!ready || !input.trim()}><Icon name="send" /></button>}
         </form>
-        <small>Simulated orders · You’ll review before confirming</small>
+        <div className="voice-row">{voice.toggle}<a href="#groups"><Icon name="people"/> Group order</a>
+          {voice.playing!==undefined&&<button onClick={voice.silence}>Stop audio</button>}</div>
       </div>
     </div>
     {show && <button className="cart-shade" aria-label="Dismiss cart" onClick={() => cartOpen(false)} />}

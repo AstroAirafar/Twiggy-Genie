@@ -1,3 +1,5 @@
+import { currentWeather } from './genie/weather.ts';
+import { groups } from './commerce/groups.ts';
 import express, { type ErrorRequestHandler } from 'express';
 import { toNodeHandler } from 'better-auth/node';
 import { apiError, currentUser, evaluationProfile, evaluationToken, profileInput, profileResponse } from '@twiggy/contracts';
@@ -12,13 +14,16 @@ import { readProfile, saveProfile } from './profiles.ts';
 
 export function createApi(db: Database, config: ReturnType<typeof readConfig>, genie?: { access: Access; provider: Provider }) {
   const api = express.Router();
-  const { auth, identify, origins } = createAuth(db, config);
+  const identity = createAuth(db, config);
+  const { auth, identify, origins } = identity;
   api.use((_req, res, next) => {
     res.set('Cache-Control', 'no-store');
     next();
   });
   api.all('/auth/*splat', toNodeHandler(auth));
   api.use(express.json());
+  const forecast=(config.WEATHER_ENABLED??(config.NODE_ENV==='test'?'false':'true'))==='true'?currentWeather:undefined;
+  api.use('/groups',groups(db,identity,config.ORDER_STEP_MS,genie?.provider,forecast));
 
   api.post('/eval/token', async (req, res) => {
     const parsed = evaluationProfile.safeParse(req.body);
@@ -53,7 +58,7 @@ export function createApi(db: Database, config: ReturnType<typeof readConfig>, g
     res.json(profileResponse.parse({ profile }));
   });
 
-  if (genie) api.use('/genie', genieRoutes(db, { identify, origins }, genie.access, genie.provider));
+  if (genie) api.use('/genie', genieRoutes(db, { identify, origins }, genie.access, genie.provider,forecast));
   api.use(commerceRoutes(db, { identify, origins }, config.ORDER_STEP_MS));
 
   const onError: ErrorRequestHandler = (error, _req, res, next) => {

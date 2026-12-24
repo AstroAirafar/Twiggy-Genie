@@ -15,7 +15,9 @@ export async function delivered(db: Connection, owner: string): Promise<Meal[]> 
         ORDER BY i.position) AS items
     FROM orders o JOIN order_events e ON e.order_id=o.id AND e.status='DELIVERED'
       JOIN order_items i ON i.order_id=o.id
-    WHERE o.owner_id=$1 AND o.status='DELIVERED'
+    LEFT JOIN meal_groups g ON g.order_id=o.id
+    LEFT JOIN group_lines gl ON gl.group_id=g.id AND gl.id=i.line_id
+    WHERE ((g.id IS NULL AND o.owner_id=$1) OR gl.actor=$1) AND o.status='DELIVERED'
     GROUP BY o.id, e.occurred_at ORDER BY delivered DESC, o.id`, [owner]);
   return result.rows;
 }

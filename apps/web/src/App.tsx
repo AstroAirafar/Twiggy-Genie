@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Tracking, useTracking } from './tracking.ts';
 import { Genie } from './genie/Genie.tsx';
+import { Groups } from './Groups.tsx';
 import { Food } from './Food.tsx';
 import { AuthForm } from './AuthForm.tsx';
 import { ProfilePage } from './Profile.tsx';
@@ -17,20 +18,27 @@ export function App() {
   const account = state.data;
   const live = useTracking(account?.profile && !state.isError ? account.id : undefined);
   const [route, setRoute] = useState(location.hash);
+  const [invitation,setInvitation] = useState('');
   const [saved, setSaved] = useState(false);
   useEffect(() => {
     const navigate = () => {
+      if (location.hash.startsWith('#join=')) {
+        setInvitation(location.hash.slice(6, 135) || 'invalid');
+        history.replaceState(null, '', location.pathname + location.search + '#groups');
+      }
       setRoute(location.hash);
       window.scrollTo(0, 0);
       if (location.hash !== '#profile') setSaved(false);
     };
+    navigate();
     window.addEventListener('hashchange', navigate);
     return () => window.removeEventListener('hashchange', navigate);
   }, []);
   const chatting = route === '#genie' && !!account?.profile && !state.isError;
-  const accountPage = ['#genie', '#profile', '#edit', '#food', '#login', '#signup'].includes(route);
+  const grouping = /^#groups(?:\/[0-9a-f-]{36})?$/.test(route);
+  const accountPage = grouping || ['#genie', '#profile', '#edit', '#food', '#login', '#signup'].includes(route);
   useEffect(() => {
-    document.title = 'Twiggy Genie · ' + (chatting ? 'Ask Genie' : route === '#food' ? 'Food' : accountPage ? 'Account' : 'City guide');
+    document.title = 'Twiggy Genie · ' + (chatting ? 'Ask Genie' : grouping ? 'Group orders' : route === '#food' ? 'Food' : accountPage ? 'Account' : 'City guide');
     document.querySelector('main')?.focus({ preventScroll: true });
   }, [route, accountPage, chatting]);
   const guide = useRef<HTMLDialogElement>(null);
@@ -51,9 +59,10 @@ export function App() {
               {account.profile && <>
                 {!chatting && <a className="genie-link" href="#genie">Ask Genie</a>}
                 <a href="#food">Order food</a>
+                {!chatting&&<a href="#groups">Groups</a>}
               </>}
               <a href="#profile" className="pill">My profile</a>
-              <button disabled={logout.isPending} onClick={() => logout.mutate()}>
+              <button disabled={logout.isPending} onClick={() => {setInvitation(""); logout.mutate();}}>
                 {logout.isPending ? 'Logging out…' : 'Log out'}
               </button>
             </>
@@ -70,7 +79,10 @@ export function App() {
           <>
             <a className="back" href="#">← City guide</a>
             {saved && account && <p role="status" className="success">✓ Profile saved</p>}
-            {route === '#food' && account?.profile && !state.isError ? (
+            {invitation && !account?.profile && <p role="status">You have a group invitation. Sign in and complete your profile to join.</p>}
+            {grouping && account?.profile && !state.isError ? (
+              <Groups key={account.id} account={account} invitation={invitation} clear={()=>setInvitation('')} id={route.split('/')[1]}/>
+            ) : route === '#food' && account?.profile && !state.isError ? (
               <Food key={account.id + account.profile.version} owner={account.id} profile={account.profile} />
             ) : state.isPending ? <p role="status">Loading account…</p> : state.isError ? null : account ? (
               <ProfilePage key={account.id + route + (account.profile?.version ?? 0)}
@@ -79,14 +91,14 @@ export function App() {
                   await update({ ...account, profile });
                   select(names.indexOf(profile.city));
                   setSaved(true);
-                  location.hash = 'profile';
+                  location.hash = invitation ? 'groups' : 'profile';
                   window.scrollTo(0, 0);
                 }} />
             ) : (
               <AuthForm key={route} register={route === '#signup'} onSuccess={async next => {
                 await update(next);
                 if (next.profile) select(names.indexOf(next.profile.city));
-                location.hash = 'profile';
+                location.hash = invitation ? 'groups' : 'profile';
               }} />
             )}
           </>

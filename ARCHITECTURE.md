@@ -9,7 +9,16 @@ flowchart LR
   API --> Bearer["Resolve external or local bearer"]
   Owner --> Genie["Genie controller and conversation state"]
   Genie --> Pool
-  Genie --> Recall["Delivered meals by owner"]
+  UI <-->|Editable draft and complete replies| Speech["Browser speech services"]
+  Genie --> Context["Language filters + contextual ranking"]
+  Context -->|City only| Weather["Open-Meteo"]
+  Owner --> Groups["Group membership, cart and review"]
+  Groups --> Context
+  Groups --> Commerce
+  Groups --> Pool
+  DB -->|Group invalidations| Groups
+  Groups -->|Authenticated SSE| UI
+  Genie --> Recall["Delivered personal meals and own contributions"]
   Recall --> Pool
   Genie <-->|Streamed model parts and function results| Vertex["Vertex AI Gemini"]
   Genie -->|Scoped SDK client| Client
@@ -55,6 +64,7 @@ flowchart LR
 | `carts`, `cart_items` | One versioned cart per identity. Each dish appears once per cart, with a line UUID and quantity. |
 | `order_previews` | Confirmation UUID, owner and cart foreign key, versions, priced JSON snapshot, expiry, challenge, refusal and consumption state |
 | `orders`, `order_items` | One order per confirmation, destination snapshot, original quantities and prices, current status, next deadline and persisted step length |
+| `meal_groups`, `group_members`, `group_lines` | Organizer and invite lifecycle, membership and attributed contributions |
 | `order_events` | Ordered timeline with a unique row per order and status |
 | `restaurants`, `dishes` | Text source IDs, one restaurant to many dishes, indexed by city and cuisine or restaurant and dish ID |
 
@@ -90,9 +100,9 @@ The distance calculation uses a 6,371 km Earth radius. Each line ETA is `prep_mi
 2. Preview stores the priced cart, versioned profile, destination and an application-generated random UUID for ten minutes. It creates no order.
 3. Placement locks the cart and owner's preview, checks expiry, rejection and consumption, then recomputes totals, availability, diet, allergens, limits and ETA. The stored snapshot must still match. Above ₹2,000 the first request produces one preview-specific second token. Only a later valid response can place the order.
 4. A conditional update consumes the confirmation inside the same transaction that inserts the order, item snapshots and first event and clears the cart. A unique confirmation constraint backs up the lock. A failed write rolls everything back.
-5. A background loop locks due orders with `FOR UPDATE SKIP LOCKED` and replays elapsed transitions using persisted deadlines. Status and events commit together. Cancellation locks the same order, processes elapsed steps and stops future progression. Delivered and cancelled orders retain history. The browser refreshes on request. Later live tracking can use the durable event IDs.
+5. A background loop locks due orders with `FOR UPDATE SKIP LOCKED` and replays elapsed transitions using persisted deadlines. Status and events commit together. Cancellation locks the same order, processes elapsed steps and stops future progression. Delivered and cancelled orders retain history. The browser follows durable event IDs through SSE and can also refresh on request.
 
-The offline MCP and Gemini diagnostics remain separate from commerce. Continuous order updates remain future work.
+The offline MCP and Gemini diagnostics remain separate from commerce. Delivery and group streams share the listener implementation.
 
 ## MCP transport and tools
 
@@ -155,6 +165,28 @@ Subscribe before the first read. A notification during a read schedules another 
 One connection per signed-in page survives screen changes. Network recovery uses bounded exponential backoff and a stalled-stream timeout. Snapshots and placements refresh commerce data. A chat reload waits until the current turn finishes and checks revision and cart versions. The same live data updates receipts and order history without changing conversation revisions or repeating writes. The simulator clock is independent of the food ETA.
 
 History reads and stream snapshots scale with an owner’s history. The local design favours straightforward reconciliation. A larger installation would need bounded history pages and fan-out measurements. The database connection used for LISTEN must retain session affinity.
+
+## Voice, language and recommendations
+
+The browser feature-detects recognition and speech synthesis independently. The microphone starts on a separate click after the audio notice. Interim results stay local. Final text becomes an editable draft. Stop, cancellation, timeout and page teardown invalidate recognition callbacks. The same submit path handles keyboard and reviewed transcript input. Speech is opt-in, with per-account local preference, stop and replay. Only completed replies enter synthesis. An Indian English or Hindi voice is preferred. Markdown, links and technical identifiers are stripped and quantities, rupees and minutes expanded. Availability, quality and remote processing depend on the device.
+
+The controller stores a reply language per thread. A lexical pass normalizes Devanagari digits, common Romanized forms, portions, hundreds, deadline words, food names and exclusions. Short approvals are matched as complete utterances against pending state. A hold, negative or quantity correction cannot count as approval. A changed cart invalidates the prior snapshot. Ordinary English conversation retains the tool loop. Multilingual and contextual discovery use a schema-constrained Vertex request for menu filters only. Application code merges explicit constraints, invokes authenticated MCP search and constructs factual replies from returned records. Meal recall rechecks current menus. Unrecognized phrasing can need clarification. The catalog cannot guarantee absence of unlisted ingredients.
+
+The city clock uses `Asia/Kolkata`. Early morning starts at 05:00, breakfast 07:00, late morning 10:00, lunch 12:00, afternoon 15:00, evening snacks 17:00, dinner 19:00 and late night 22:00. An explicit meal period takes priority. Unit tests inject timestamps. City, open restaurants, profile, requested filters, spending room, portions and delivery bounds filter candidates before scoring. Only a labeled alternative may relax an unavailable dish request. Recommendations use the top eight with dish ID as the final tie-breaker.
+
+A matching meal period and a weather match add four points each. An explicit light or warm match adds seven. Prior deliveries add up to five plus a frequency/recency rank tie-breaker. Mean venue/dish rating adds quality. Price divided by 600 and ETA divided by 90 reduce the score. Heat adds a spice penalty. For example, the heuristic favors idli or salad in heat and khichdi or vada in rain. Reasons are derived from these signals. A user report can steer ranking without overwriting the provider reading.
+
+Only contextual searches call the fixed HTTPS Open-Meteo endpoint. Rounded venue coordinates represent the six cities. No address, user ID or prompt leaves for weather. Requests share one in-flight promise per city. The server checks units and timestamps, limits requests to four seconds, caches positive results for ten minutes at most and backs off failures for one minute. Readings older than an hour are discarded. Precipitation or rain/storm codes take priority over apparent temperature, falling back to air temperature. Hot starts at 30°C and cold is at most 18°C. Cache state is per process. No model requests occur on weather timers or delivery updates.
+
+## Shared order lifecycle
+
+Migration 006 adds `meal_groups`, `group_members` and `group_lines`. The host is a member. Indexed membership pairs link each actor to a group. Lines reference that pair and are unique per dish within a person's contribution. A leaving guest's lines cascade away. The organizer's current profile supplies the delivery location. Server-side projections omit street details for guests. Each person's restrictions apply to their own lines through the same price and eligibility functions as personal checkout. No shared allergy guarantee is implied. The suggestion endpoint uses the same typed filter extraction and catalog service with the group destination. It returns choices only.
+
+A random 32-byte link secret travels in a URL fragment. The client removes the fragment from history, keeps the secret in memory and posts it on explicit join. Only a SHA-256 digest and expiry persist in PostgreSQL. An authenticated identity and profile are required. Rotation replaces the digest, revocation or closing removes it. Existing memberships remain. Group IDs confer no access. Membership is rechecked after locking. All changes use authenticated REST actions under `/api/groups`. The public competition MCP surface remains eight tools.
+
+Writes serialize on the group row. A per-person version rejects stale edits without requiring two different members to retry independent changes. A separate group revision protects closing and review. PostgreSQL notifications wake subscribers after commit. A shared listener per process feeds authenticated SSE at `/api/groups/:id/stream`. Reconnection triggers a fresh snapshot. Invalidation carries no cart contents. Membership and authorization are checked on delivery and every ten seconds. The last disconnect releases the listener. Snapshot reloads and per-member repricing favor small groups. Large rooms would need measured batching and fan-out limits.
+
+Only the owner can close, reopen, cancel, preview or authorize placement. A group-linked preview uses the owner's cart header for the existing foreign key. Personal items remain untouched. Approval locks and revalidates the frozen membership, group version, prices, eligibility, destination, totals and ETA. The maximum line ETA is the group estimate. Explicit group caps block excess. Guest budget excess requires correction and the host may explicitly review a profile overrun. An unexpired, unused confirmation must match the group. A second independent token is required strictly above ₹2,000. A transaction consumes the preview and links one order to the group. Receipts use unique line IDs so two people can order the same dish. An order-event trigger wakes group subscribers for subsequent stages and cancellation. Delivered preference history joins the original contributor by line ID.
 
 ## End-to-end evaluation
 

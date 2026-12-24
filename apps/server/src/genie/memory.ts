@@ -69,12 +69,11 @@ const times = (n:number) => n === 1 ? 'once' : n + ' times';
 
 type Params = {
   action: Action; state: State; turn: Turn; op: Operations; provider: Provider;
-  history: Meal[]; disconnected: () => boolean;
+  message?: string; history: Meal[]; disconnected: () => boolean;
 };
-export async function remember({ action, state, turn, op, provider, history, disconnected }: Params) {
+export async function remember({ action, state, turn, op, provider, history, disconnected, message=turn.message }: Params) {
   const saved = state.recall;
   delete state.recall;
-  const message = turn.message;
   const tapped = action.kind === 'recall';
   // A reply to a new suggestion must never approve an unrelated preview.
   delete state.preview;

@@ -10,7 +10,7 @@ function Diet({ item }: { item: { veg_type: string; jain_friendly: boolean } }) 
     item.veg_type === 'veg' ? 'Veg' : item.veg_type === 'egg' ? 'Egg' : 'Non-veg'}</span>;
 }
 
-export function Dishes({ rows, act, swap }: { rows: Choice[]; act: Act; swap?: string }) {
+export function Dishes({ rows, act, swap, reasons }: { reasons?:Record<string,string>; rows: Choice[]; act: Act; swap?: string }) {
   const [all, show] = useState(false);
   if (!rows.length) return <p className="no-matches">No matching dishes for these filters.</p>;
   return <>
@@ -22,6 +22,7 @@ export function Dishes({ rows, act, swap }: { rows: Choice[]; act: Act; swap?: s
           </button>
           <div className="g-meta">{r.cuisine} · {r.is_open ? 'Open' : 'Closed'} · {d.eta_minutes} min</div>
           <h3><span>{i+1}.</span> {d.name}</h3>
+          {reasons?.[d.id]&&<small className="reason">{reasons[d.id]}</small>}
           <div className="g-spec"><Diet item={d} /> <span>★ {d.rating}</span>
             <span><Icon name="spice" /> {d.spice_level}/5</span><span>{d.prep_minutes} min prep</span></div>
           <div className="g-meta">{d.allergens.length ? 'Contains ' + readable(d.allergens.join(', ')) : 'No listed allergens'}</div>
@@ -48,7 +49,8 @@ export function Activity({ traces }: { traces: Trace[] }) {
   </details> : null;
 }
 
-export function Confirmation({ review, act }: { review: Review; act: Act }) {
+export function Confirmation({ review, act,language }: { review: Review; act: Act; language?:string }) {
+  const tr=(en:string,mix:string,hi:string)=>language==='hi'?hi:language==='mix'?mix:en;
   const second = review.stage === 'second';
   const until = Date.parse(review.expires_at);
   const [now, tick] = useState(Date.now);
@@ -58,8 +60,8 @@ export function Confirmation({ review, act }: { review: Review; act: Act }) {
   }, [until]);
   const expired = until <= now;
   return <section className={'review-card' + (second ? ' second' : '')} aria-label="Checkout">
-    <h3>{expired ? 'Preview expired' : second ? 'Confirm ' + money(review.total) + ' again?' : 'Review your order'}</h3>
-    {second && <p>Orders over ₹2,000 need a second approval. No order has been placed yet.</p>}
+    <h3>{expired ? 'Preview expired' : second ? 'Confirm ' + money(review.total) + ' again?' : tr('Review your order','Order check karein','ऑर्डर की समीक्षा करें')}</h3>
+    {second && <p>{tr('Orders over ₹2,000 need a second approval. No order has been placed yet.','₹2,000 se zyada hai. Ek aur haan zaroori hai.','₹2,000 से अधिक है। दोबारा पुष्टि ज़रूरी है।')}</p>}
     {review.items.map(line => <div className="bill-row" key={line.line_id}>
       <div>{line.dish_name} · {line.quantity} × {money(line.unit_price)}<small>{line.restaurant_name}</small></div>
       <b>{money(line.line_total)}</b>
@@ -70,9 +72,9 @@ export function Confirmation({ review, act }: { review: Review; act: Act }) {
     <small>Valid until {new Date(review.expires_at).toLocaleTimeString('en-IN')}</small>
     <div className="g-buttons">
       <button className="g-action" onClick={() => act({kind:expired ? 'preview' : 'approve'})}>
-        {expired ? 'Refresh preview' : second ? 'Confirm again' : 'Yes, place order'}</button>
-      <button onClick={() => act({ kind:'decline' })}>No, thanks</button>
-      <button onClick={() => act({ kind:'edit' })}>Edit cart</button>
+        {expired ? 'Refresh preview' : second ? tr('Confirm again','Dobara confirm karein','फिर पुष्टि करें') : tr('Yes, place order','Haan, order kar do','हाँ, ऑर्डर कर दो')}</button>
+      <button onClick={() => act({ kind:'decline' })}>{tr('No, thanks','Nahi','नहीं')}</button>
+      <button onClick={() => act({ kind:'edit' })}>{tr('Edit cart','Cart badlein','कार्ट बदलें')}</button>
     </div>
   </section>;
 }
@@ -82,7 +84,7 @@ export const statusTitle = {
   PLACED:'Order placed', ACCEPTED:'Restaurant accepted', PREPARING:'Preparing your food',
   OUT_FOR_DELIVERY:'Out for delivery', DELIVERED:'Order delivered', CANCELLED:'Order cancelled',
 };
-export function Timeline({ order, summary = 'Order timeline' }: { order:Order; summary?:string }) {
+export function Timeline({ order, summary = 'Order timeline' }: { order:Pick<Order,'status'|'events'>; summary?:string }) {
   const cancelled = order.status === 'CANCELLED';
   return <div className="progress">
     <div className={'segments'+(cancelled ? ' stopped' : '')} aria-hidden="true">

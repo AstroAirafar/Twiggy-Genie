@@ -1,3 +1,4 @@
+import type { Forecast } from './weather.ts';
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { transaction, type Database } from '@twiggy/db';
@@ -14,7 +15,7 @@ import type { Provider } from './model.ts';
 type Row = ThreadInfo & { state: State };
 type Identity = Pick<ReturnType<typeof createAuth>, 'identify' | 'origins'>;
 
-export function genieRoutes(db: Database, { identify, origins }: Identity, access: Access, provider: Provider) {
+export function genieRoutes(db: Database, { identify, origins }: Identity, access: Access, provider: Provider, forecast?:Forecast) {
   const router = Router();
   router.use(async (req, res, next) => {
     const origin = req.get('origin');
@@ -99,7 +100,7 @@ export function genieRoutes(db: Database, { identify, origins }: Identity, acces
     emit({ type: 'accepted' });
     try {
       const turn = await access.use(req.socket.localPort!, owner, client => runTurn({
-        state: row.state, action, profile: res.locals.profile, client, provider, history: turns, emit,
+        state: row.state, action, forecast, profile: res.locals.profile, client, provider, history: turns, emit,
         meals: () => delivered(db.pool,owner),
         disconnected: () => res.destroyed,
       }));

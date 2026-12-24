@@ -5,7 +5,7 @@ import type { createAuth } from '../identity.ts';
 
 // A notification is only a wake-up. Subscribe before reading, then use the
 // committed event log for both initial state and subsequent deliveries.
-function channel(db: Database) {
+export function channel(db: Database, topic: 'twiggy_group'|'twiggy_order' = 'twiggy_order') {
   type Subscription = { wake: () => void; close: () => void };
   const groups = new Map<string, Set<Subscription>>();
   let listener: ReturnType<typeof listen> | undefined;
@@ -20,7 +20,7 @@ function channel(db: Database) {
       if (payload) groups.get(payload)?.forEach(s => s.wake());
     });
     try {
-      await client.query('LISTEN twiggy_order');
+      await client.query('LISTEN ' + topic);
       return () => {
         client.off('end', lost);
         client.off('error', lost);

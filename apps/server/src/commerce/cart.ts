@@ -22,6 +22,10 @@ export async function priceCart(db: Connection, { cart, profile }: Locked, check
   const { rows } = await db.query<Item>(
     'SELECT id, dish_id, quantity FROM cart_items WHERE cart_id=$1 ORDER BY added_at, id', [cart.id],
   );
+  return priceLines(db, cart, profile, rows, checks);
+}
+
+export async function priceLines(db: Connection, cart: Header, profile: Locked['profile'], rows: Item[], checks?: Filters) {
   const catalog = await lockDishes(db, rows.map(i => i.dish_id), profile);
   const items = rows.map(row => {
     const { restaurant, dish } = catalog.get(row.dish_id)!;

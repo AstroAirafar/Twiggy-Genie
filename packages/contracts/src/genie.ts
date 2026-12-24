@@ -36,7 +36,14 @@ export type Suggestion = {
   count: number; delivered: string; reason?: string; merge?: boolean;
   items: { dish_id: string; name: string; venue: string; quantity: number; price?: number; eta?: number }[];
 };
+export type Language = 'en'|'hi'|'mix';
+export type Weather = {
+  temperature:number; feels:number; rain:number; code:number; at:number;
+  condition:'rainy'|'hot'|'cold'|'mild';
+};
+export type ContextInfo = {period:string; city:string; weather?:Weather; reported?:string; reasons:Record<string,string>};
 export type Turn = {
+  language?: Language; context?:ContextInfo;
   suggestions?: Suggestion[];
   message: string; text: string; traces: Trace[]; choices?: Choice[]; order?: Order;
   error?: string; metrics: Metrics;

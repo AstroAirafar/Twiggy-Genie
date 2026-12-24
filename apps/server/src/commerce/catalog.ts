@@ -37,8 +37,8 @@ export function matches(r: Restaurant, d: MenuDish, f: Filters) {
     && d.eta_minutes <= (f.max_eta_minutes ?? Infinity);
 }
 
-async function findMatches(db: Connection, owner: string, f: Filters) {
-  const profile = await requireProfile(db, owner);
+export async function findMatches(db: Connection, owner: string, f: Filters, destination?: Pick<import('@twiggy/contracts').Profile,'city'|'lat'|'lng'|'estimated'>) {
+  const profile = { ...await requireProfile(db, owner), ...destination };
   const { rows } = await db.query<Row>(joined + `
     WHERE r.city = $1 AND r.is_open = $2 ORDER BY r.id, d.id`,
   [f.city ?? profile.city, f.is_open ?? true]);

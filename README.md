@@ -34,6 +34,29 @@ Only delivered orders count. Genie ranks exact combinations of dish IDs and quan
 
 Open the receipt timeline to follow the simulation automatically. Each active order has its own reference. Chat and **Order food → Orders** share one authenticated event stream per tab. After a disconnect the app reconnects with the last event ID, merges persisted stages and refreshes the cart. Delivery events require no model calls. Manual tracking and cancellation remain available.
 
+### Voice and languages
+
+Open **Voice input**, select English (India) or हिन्दी · Hinglish, then choose **Start listening**. Grant microphone access only when ready. Stop, correct or discard the draft, then send it. Approval still requires a separate submission. Use **Listen** to replay a complete response or **Voice on** for automatic playback. The switch is saved for this account in this browser. Starting the microphone stops playback.
+
+Use localhost or HTTPS and check site permissions. [Speech recognition](https://developer.mozilla.org/en-US/docs/Web/API/SpeechRecognition) depends on browser, device and network. The browser may send audio to its speech service. Twiggy receives the submitted text and stores it in chat history. It does not request or store audio files. [Speech synthesis](https://developer.mozilla.org/en-US/docs/Web/API/SpeechSynthesis) uses available voices, preferring en-IN or hi-IN. Mixed speech and Indian dish pronunciations vary. Typing and reading remain available.
+
+Try “Bhai spicy veg dikhao, teen sau ke andar, bina moongfali”, “Pehla wala order kar do”, “इसे दो कर दो” and “हाँ, ऑर्डर कर दो”. Check the total first. “Abhi order mat karna” stops checkout. Dry fruits may require clarification. Ingredient information is limited to the supplied catalog.
+
+### Time and weather
+
+Choose **Picks for right now**, dismiss it or ask “Shaam ko kya khaun?” or “Suggest South Indian food for lunch”. Eligible dishes are ranked by meal period in India, delivered history, requested style, weather, rating, price and ETA. A recommendation never places an order.
+
+The server uses [Open-Meteo](https://open-meteo.com/en/docs) for current modeled conditions at approximate city coordinates. Times on cards are IST. Data © [Open-Meteo](https://open-meteo.com/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The free endpoint is for [non-commercial use within its limits](https://open-meteo.com/en/terms). No provider key is required. Set `WEATHER_ENABLED=false` to disable it. City results are cached for up to ten minutes. Missing or stale data leaves time and preferences available. City estimates can differ from street conditions. A customer's report is shown separately.
+
+### Order together
+
+1. Choose **Groups** or **Group order** in chat. Enter a nickname, group name and optional total cap. Check the organizer's delivery profile.
+2. Choose **Copy invitation link**. Share privately. Each friend opens the link on the same reachable origin, signs in with their own account, completes their profile and chooses **Join group**. Keep that tab open through sign-in. For a local demo use independent browser profiles on one machine. A loopback URL won't reach a friend's device.
+3. Browse or ask Genie for compatible options. Each participant taps a result to contribute and can edit or remove only their own items. The shared cart shows names, items, subtotals, total and ETA. Diet and allergens apply individually. A mixed order can contain other people's allergens. Guests see the city only.
+4. The organizer closes contributions, reviews the combined cart and destination, then approves. Above ₹2,000 another approval is required. Reopening requires a new review. The organizer can cancel and everyone can follow the timeline in **Your groups**. Personal carts are independent.
+
+Invitation links expire after 24 hours. Replace or revoke a link to prevent new joins. Closing also disables it. Only a newly issued link can be copied, so create another after a reload. Members can leave an open group and remove their contributions.
+
 ### Vertex AI setup
 
 The backend uses the [Google Gen AI SDK](https://googleapis.github.io/js-genai/) with Vertex AI. Use an authorized Cloud project with model access and [Application Default Credentials](https://cloud.google.com/docs/authentication/application-default-credentials). On a new developer machine without ADC, sign in with `gcloud auth application-default login`. Keep an existing working ADC setup. Store the following settings in the private server environment. The model and location must be available together.
@@ -60,7 +83,7 @@ $env:GENIE_WEB_LIVE='1'
 try { npm.cmd run test:genie:web } finally { Remove-Item Env:GENIE_WEB_LIVE }
 ```
 
-The live suite uses isolated synthetic users. Run it separately from CI. Local verification covers discovery, streamed replies, references, conflict handling, approval, tracking and cancellation. Free-form model responses can vary. Long-term ordering preferences, pushed status changes and hosted verification remain future work.
+The live suite uses isolated synthetic users. Run it separately from CI. Local verification covers discovery, streamed replies, references, conflict handling, approval, tracking and cancellation. Free-form model responses can vary. Preference memory and live tracking run locally. Hosted verification remains pending.
 
 ## Evaluation contract
 
@@ -202,6 +225,14 @@ The fresh 40-intent Vertex regression matched all Phase 6 final classifications.
 
 The stream and ranking inspect an owner's saved history. Large histories and hosted load remain untested. This is a local simulator. To keep subsequent evaluation artifacts separate, set `EVAL_OUTPUT` to a new external directory before running the evaluator above.
 
+## Phase 8 local verification
+
+All five bonus capabilities are implemented locally. The production verification run passed 173 Node tests and 27 browser tests. The separate offline bonus selection contains 24 Node cases and six browser journeys already covered by those totals. Eight live service checks passed, including Open-Meteo for all six cities and real Vertex requests. Three further live browser journeys used simulated speech events. Shared orders survived a managed application and PostgreSQL restart.
+
+The unchanged official 40-intent run on 24 December 2026 matched the prior two phases. It fully passed 32 and partially verified eight with absent catalog targets, with no behavioral failures, execution errors or detected constraint violations. It used 54 MCP calls, 62 model requests and 107,760 tokens at 2,307.85 ms mean case latency. Estimated inference cost was $0.0358414 at [Google Cloud global standard rates](https://cloud.google.com/model-garden/pricing). Timing varies with load and provider response.
+
+A manual English device check confirmed a transcript and audible reply. Headless synthetic audio recognition was unreliable. The separate real-browser probe reported synthesis completion events, which cannot establish audible quality. To repeat with a synthetic WAV set `SPEECH_FIXTURE` to its path and run `node tests/phase8-speech.ts` with the preview running on port 4173. The optional `node --import ./scripts/resources.ts --test tests/phase8-audio.ts` creates a disposable account and uses paid inference. Check the recognition result independently of its typed fallback. Hindi and mixed speech quality, other devices, hosted HTTPS and remote group links still need verification.
+
 ## AI usage log
 
 | Scope | Assistance and checks |
@@ -209,6 +240,7 @@ The stream and ranking inspect an owner's saved history. Large histories and hos
 | Foundation through commerce and MCP | OpenAI Codex assisted with design, implementation, database setup, integration tests and documentation. Checks included source-to-database comparison, authorization, checkout and MCP transport tests. |
 | Genie and evaluation | Codex assisted with the controller, chat UI, evaluation scripts, failure analysis, regression fixes and reporting. Verification used local PostgreSQL, offline fixtures, browser tests and recorded Vertex runs. |
 | Preference memory and tracking | Codex assisted with ranking, authenticated SSE, UI changes, test design, browser inspection, debugging and documentation. Checks used disposable PostgreSQL databases, real MCP, live Vertex conversations, restart tests and the 40-intent runner. |
+| Voice, languages, recommendations and shared orders | Codex assisted with implementation, test design, debugging, visual inspection and documentation. Verification included local browser simulations, synthetic audio, real weather, Vertex, MCP Inspector and PostgreSQL restart tests. |
 | Runtime | Vertex AI Gemini interprets language and proposes tools. Application code controls authentication, eligibility, cart changes and approval. The evaluation uses deterministic checks against the original catalog and recorded state. |
 
 ## Verification
@@ -236,6 +268,10 @@ The stream and ranking inspect an owner's saved history. Large histories and hos
 | `npm run test:phase7:live` | Opt-in Vertex journeys including a browser reconnect. Build first. Uses ADC and billable inference. |
 | `npm run test:phase7:restart` | Optional Windows integration test. Restarts a separate app worker and briefly stops the managed PostgreSQL service. Run alone. |
 | `npm run test:genie:live` | Explicit live Vertex conversations with isolated PostgreSQL and real MCP |
+| `npm run eval:bonus` | Separate offline scenarios for speech formatting, Hinglish, context, weather and shared orders. Also available individually as `test:voice`, `test:hinglish`, `test:recommendations`, `test:weather`, `test:groups`. |
+| `npm run test:phase8` | Offline bonus scenarios followed by `test:phase8:web` with simulated speech. Build first. Set `CAPTURE_PHASE8=1` to save external screenshots. |
+| `npm run test:phase8:live` | Explicit Vertex and Open-Meteo checks with disposable accounts. Run `node --import ./scripts/resources.ts tests/phase8-web.ts --live` for the built browser variant. Both incur model usage. |
+| `npm run test:phase8:restart` | Optional Windows-only restart of the managed database and application worker. Run alone with preview stopped. |
 | `npm run check:gemini` | Offline function declaration and simulated stream with the Gemini SDK |
 
 Use a local test role with `CREATEDB` for backend and browser tests. Both suites create and drop their own randomly named databases. Use Edge on Windows or install Chromium elsewhere with `npx playwright install --with-deps chromium`. Keep port 3100 free for production tests and 3000 and 5173 for development. CI supplies PostgreSQL, a disposable secret and the archive. The isolated `check:mcp` ping diagnostic has no application data. Use the running application for commerce verification. The optional live checks use ADC.
