@@ -258,7 +258,11 @@ for (const [total,a,b,c] of [[1999,3,1,3],[2000,2,3,2],[2001,5,1,0]] as const) {
     assert(!placed.review && !placed.cart.items.length);
     await u.submit('Yes');
     assert.equal(await u.count(),1);
-    assert.equal((await propose(u,'Where is my order?',call('track_order'))).turn.order?.status,'PLACED');
+    script([call('track_order')],'Already on the way.');
+    const tracking=await u.submit('Where is my order?');
+    assert.equal(tracking.turn.order?.status,'PLACED');
+    assert.match(tracking.turn.text,/status is placed/i);
+    assert(!/on the way/i.test(tracking.turn.text));
     assert.deepEqual(names(await propose(u,"Don't cancel it",call('cancel_order'))),[]);
     assert.equal((await propose(u,'Cancel it.',call('cancel_order'))).turn.order?.status,'CANCELLED');
   });
@@ -419,4 +423,74 @@ test('uncertain MCP write is never retried and a read reconciles with the databa
   assert.deepEqual(turn.traces.map(t=>t.name),['add_to_cart','view_cart']);
   assert.equal(state.cart.total,343);
   assert.equal((await u.reload()).cart.total,343);
+});
+
+test('a spice preference is not a literal dish name and streamed punctuation alone is not a reply',async () => {
+  const u=await shopper();
+  script([search({query:'Spicy',min_spice:3,diet:'veg'})],'_');
+  const r=await u.submit('Show me spicy vegetarian food');
+  assert(r.turn.choices?.length && r.turn.choices.every(c=>c.dish.spice_level>=3));
+  assert(!r.turn.traces[0]?.args.query);
+  assert.match(r.turn.text,/options/i);
+  assert(!r.turn.text.includes('_'));
+});
+
+test('category names survive singular spelling, literal fields and a wider second search',async () => {
+  const u=await shopper();
+  script([search({cuisine:'dessert',dish_name:'dessert'})],[search({})],'Results');
+  const r=await u.submit('Find a dessert under ₹300');
+  assert(r.turn.choices?.length && r.turn.choices.every(c=>c.restaurant.cuisine==='Desserts' && c.dish.price<300));
+  assert(r.turn.traces.every(t=>t.args.cuisine==='Desserts'));
+});
+
+test('an empty explicit search asks before any substitution or unverified alternatives',async () => {
+  for (const [name,args] of [['desserts',{query:'dessert'}],['pepper tacos',{dish_name:'pepper tacos'}]] as const) {
+    const u=await shopper({allergens:['peanut']});
+    script([search(args)],[search({})],'Try a different taco instead');
+    const r=await u.submit('Find '+name+' under ₹1');
+    assert.match(r.turn.text,/No matches.*peanut.*\?/);
+    assert(!r.turn.text.includes('taco'));
+    assert.equal(r.turn.choices?.length,0);
+    assert.deepEqual(names(r),['search_restaurants']);
+    assert.equal(await u.count(),0);
+  }
+});
+
+test('a selected ID is not a name and an explicit add cannot be replaced by a budget-only edit',async () => {
+  const u=await shopper({diet:'jain'});
+  script([search({dish_name:'D0004'})],[add('D0004')],'Added.');
+  const r=await u.submit('Add D0004 to my cart.');
+  assert.deepEqual(names(r),['add_to_cart']);
+  assert.equal(r.cart.items[0]?.dish_id,'D0004');
+  assert.equal(r.cart.total,286);
+  const v=await shopper();
+  const denied=await propose(v,'Add 2 of D0001, with a maximum of ₹500 total.',
+    call('add_to_cart',{action:'budget',limit:{amount:500}}));
+  assert.equal(denied.turn.traces[0]?.args.quantity,2);
+  assert.equal(denied.turn.traces[0]?.error,'LIMIT_EXCEEDED');
+  assert.equal(denied.cart.total,0);
+  assert.match(denied.turn.text,/limit/i);
+  const ok=await propose(v,'Add two D0009 up to ₹500 total',add('D0009',1));
+  assert.equal(ok.cart.total,456);
+});
+
+test('a cart question reads fresh state before an answer even if the model skips view_cart',async () => {
+  const u=await shopper();
+  await seed(u,1);
+  const update=await u.request('cart/items',{dish_id:'D0004'});
+  assert(update.ok);
+  script('Your total is ₹629.');
+  const r=await u.submit('What is my total?');
+  assert.deepEqual(names(r),['view_cart']);
+  assert.equal(r.cart.total,629);
+  assert.equal((context.state.cart as Args).total,629);
+  const again=await propose(u,'Show my cart',call('view_cart'));
+  assert.deepEqual(names(again),['view_cart']);
+});
+
+test('diet labels in cuisine and meal phrases retain dietary filtering without a literal cuisine',async ()=>{
+  const u=await shopper({city:'Mumbai',diet:'nonveg'});
+  const r=await propose(u,'Recommend a light Jain dinner',search({cuisine:'Jain',query:'light Jain dinner'}));
+  assert(r.turn.choices?.length && r.turn.choices.every(c=>c.dish.jain_friendly && c.dish.veg_type==='veg'));
+  assert.deepEqual(r.turn.traces[0]?.args,{diet:'jain',jain_friendly:true});
 });

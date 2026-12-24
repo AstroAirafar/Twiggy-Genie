@@ -34,6 +34,8 @@ const ordinal = /\b(first|second|third|fourth|fifth|sixth|last|\d+(?:st|nd|rd|th
 export function interpret(message: string, cart: Cart, choices: Choice[]) {
   const text = message.toLowerCase().replaceAll('₹','').replace(/(\d),(?=\d{3})/g,'$1').trim();
   const amount = /\b(under|below|less than|up to|at most|max(?:imum)?(?: of)?|within|budget(?: of)?|no more than)\s*(?:rs\.?\s*)?(\d+(?:\.\d+)?)\b(?!\s*(?:mins?|minutes?|stars?))/i.exec(text);
+  // Only bind an unambiguous single-ID add. Leave lists, conditions and edits to the normal tool loop.
+  const explicit = /^(?:please )?add (?:(\d+|one|two|three|four|five|six|seven|eight|nine|ten)(?: of| x)? )?(d\d+)(?: to (?:my |the )?cart)?(?:,? (?:with a )?(?:under|below|up to|at most|max(?:imum)?(?: of)?|within) \d+(?: total| per item)?)?[.!]?$/.exec(text);
   const per = /\b(per (?:item|dish|person)|each|apiece)\b/.test(text);
   const plain = /\b(\d+)\s*(?:rupees?\s*)?(?:total|per item|per dish|each|budget)\b/.exec(text);
   const limit = amount ? { amount: Number(amount[2]), inclusive: !/under|below|less than/.test(amount[1]!) }
@@ -57,6 +59,7 @@ export function interpret(message: string, cart: Cart, choices: Choice[]) {
   const vague = !cart.items.length && !choices.length && terms.length > 0 &&
     terms.every(w => /^(i|me|my|a|an|the|some|anything|something|food|meal|please|can|you|just|get|give|want|need|like|order|find|show|nice|good|tasty|delicious|great|yummy|best|hungry|am|really|for|to|eat|recommend|suggest)$/.test(w));
   return {
+    explicit: explicit ? {dish_id:explicit[2]!.toUpperCase(),quantity:explicit[1] ? number(explicit[1]) : 1} : undefined,
     vague, text, limit, per, edit, target, selected, count: count && count > 0 ? count : undefined,
     plus: plus && plus > 0 ? plus : undefined,
     minutes: minutes ? Number(minutes) : undefined,
@@ -69,6 +72,35 @@ export function interpret(message: string, cart: Cart, choices: Choice[]) {
   };
 }
 export type Intent = ReturnType<typeof interpret>;
+
+// Search names literally. A preference already represented by a structured field
+// should not also have to occur in the spelling of a dish or restaurant.
+const cuisines = ['South Indian','North Indian','Chinese','Street Food','Seafood','Desserts','Healthy','Biryani'];
+function category(s: string) {
+  return cuisines.find(c => c.toLowerCase().replace(/s$/,'') === term(s).replace(/s$/,''));
+}
+function normalizeSubject(f: Filters, intent: Intent) {
+  const explicit = /\b(desserts?|chinese|south indian|north indian|street food|seafood)\b/.exec(intent.text);
+  if (explicit && !/\b(?:not|except|avoid|or|instead of)\b/.test(intent.text)) f.cuisine = category(explicit[1]!);
+  if (f.cuisine) f.cuisine = category(f.cuisine) ?? f.cuisine;
+  for (const key of ['query','dish_name','cuisine'] as const) {
+    const value = f[key];
+    if (!value) continue;
+    const name = term(value).replace(/ food$/,'');
+    const dietName = name.replace(/^light /,'').replace(/ (?:lunch|dinner|breakfast|meal|cuisine)$/,'')
+      .replaceAll(' ','').replace('vegetarian','veg');
+    if (dietName==='jain' || dietName==='veg' || dietName==='nonveg' || dietName==='eggetarian') {
+      f.diet ??= dietName;
+      if (dietName==='jain') f.jain_friendly = true;
+      delete f[key];
+      continue;
+    }
+    if ((key!=='cuisine' && f.cuisine && category(name) === f.cuisine) ||
+        (/^(?:spicy|hot)$/.test(name) && (f.min_spice || f.spice_level)) ||
+        /^(?:(?:light|vegetarian|jain|veg|spicy) )?(?:lunch|dinner|breakfast|food|meal)$/.test(name) ||
+        (name==='light' && /\blight\b/.test(intent.text))) delete f[key];
+  }
+}
 
 export function searchFilters(raw: Args, previous: Filters, intent: Intent, choices: Choice[]) {
   const f = filters.parse({ ...(intent.refine ? previous : {}), ...normalize(raw) });
@@ -102,5 +134,6 @@ export function searchFilters(raw: Args, previous: Filters, intent: Intent, choi
     f.exclude_allergens = [...new Set([...previous.exclude_allergens, ...f.exclude_allergens ?? []])];
   }
   if (/\bspicy\b/.test(intent.text) && !intent.milder && !f.spice_level && !f.min_spice) f.min_spice = 3;
+  normalizeSubject(f, intent);
   return f;
 }

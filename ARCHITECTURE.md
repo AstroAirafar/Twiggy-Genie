@@ -53,7 +53,7 @@ flowchart LR
 
 `packages/db` applies ordered SQL in a transaction under a PostgreSQL advisory lock. Checksums normalize line endings and reject edited history. Add another numbered migration for schema changes. The initial auth schema matches Better Auth 1.7.31. Tests check its migration plan for drift.
 
-The importer validates the original archive before a transaction upserts restaurants and then dishes by ID. It compares ordered rows against both JSON arrays before commit. A mismatch rolls the import back. No catalog deletion occurs. Dish names can repeat. Zero spice, allergen order, closed restaurants and untrusted descriptions remain intact. The 40 intents stay outside the app for future evaluation.
+The importer validates the original archive before a transaction upserts restaurants and then dishes by ID. It compares ordered rows against both JSON arrays before commit. A mismatch rolls the import back. No catalog deletion occurs. Dish names can repeat. Zero spice, allergen order, closed restaurants and untrusted descriptions remain intact. Only the verification and evaluation processes load the 40 sample intents.
 
 ## Identity and profile flow
 
@@ -79,7 +79,7 @@ The distance calculation uses a 6,371 km Earth radius. Each line ETA is `prep_mi
 4. A conditional update consumes the confirmation inside the same transaction that inserts the order, item snapshots and first event and clears the cart. A unique confirmation constraint backs up the lock. A failed write rolls everything back.
 5. A background loop locks due orders with `FOR UPDATE SKIP LOCKED` and replays elapsed transitions using persisted deadlines. Status and events commit together. Cancellation locks the same order, processes elapsed steps and stops future progression. Delivered and cancelled orders retain history. The browser refreshes on request. Later live tracking can use the durable event IDs.
 
-The offline MCP and Gemini diagnostics remain separate from commerce. Continuous order updates and full agent evaluation are future work.
+The offline MCP and Gemini diagnostics remain separate from commerce. Continuous order updates remain future work.
 
 ## MCP transport and tools
 
@@ -111,7 +111,7 @@ Migration `005_genie.sql` adds `genie_threads` with owner, title, revision and p
 
 The provider streams candidates, retains the original structured parts and [thought signatures](https://cloud.google.com/vertex-ai/generative-ai/docs/thought-signatures) only inside the current tool loop and pairs responses with each call by name and ID. Private reasoning stays out of the UI and database. The controller processes dependent calls in order with a six-round bound, suppresses duplicate searches and repeated writes to the same target, and returns structured observations or errors. Each model stream has a request timeout and an abort deadline. Transport errors on writes lead to a read or explicit recovery guidance.
 
-`intent.ts` normalizes common spellings and price boundaries. `controller.ts` resolves ordinals against actual displayed choices and edits against real cart lines. An ambiguous quantity or request without a usable preference gets one question with tools withheld. A less-spicy swap checks the current menu, requests lower spice and retains quantity. Gemini selects proposals. Commerce enforces eligibility, limits, versions and availability. An unfulfilled request can yield an empty result, an explanation or a request for clarification.
+`intent.ts` normalizes common spellings and price boundaries. `controller.ts` resolves ordinals against actual displayed choices and edits against real cart lines. An ambiguous quantity or request without a usable preference gets one question with tools withheld. A less-spicy swap checks the current menu, requests lower spice and retains quantity. A structured diet, spice or cuisine filter takes precedence over a redundant name search. An empty explicit search asks permission before broadening. A single explicit ID and quantity constrain add proposals. A direct cart question refreshes MCP state before inference. A single tracking lookup returns the authoritative tool status without another model round. The streaming adapter holds an initial punctuation fragment until meaningful text arrives. Gemini selects proposals. Commerce enforces eligibility, limits, versions and availability. An unfulfilled request can yield an empty result, an explanation or a request for clarification.
 
 ### Checkout and streaming
 
@@ -120,3 +120,20 @@ The provider streams candidates, retains the original structured parts and [thou
 The response is newline-delimited JSON over a streaming fetch. Events include `accepted`, `started`, `tool`, `result`, `choices`, `cart`, `review`, `order`, `text`, `error` and `done`. The React client decodes complete records across network chunks, updates the draft and cart, then merges the saved turn. The stream carries summaries and safe arguments. Confirmation values, line IDs in traces and provider headers are withheld. Stopping a response aborts the browser request. Already committed writes survive. The manual ordering page remains independent of provider availability.
 
 Each turn records provider model, attempted and metered calls, reported input, candidate, cached, thought, tool prompt and total tokens, provider errors, MCP call count and cumulative time, first tool or text event, first text and controller completion in milliseconds. The clock starts at controller entry after discovery and excludes request setup, final persistence and browser paint. Initial thread loads and refresh reads are separate from turn counts. A missing usage report is distinguishable via the metered-call count. Pricing is external and no invoice is inferred from the database.
+
+## End-to-end evaluation
+
+```text
+Original ZIP → sample validation → session → evaluation login → chat POST → Vertex
+                                        ↑                       ↓          ↕
+                              scripted diner ← NDJSON ← Genie controller → MCP → PostgreSQL
+                                                            snapshots ←────────────┘
+Archive reference + saved snapshots + traces → independent grader → JSON, CSV, Markdown
+```
+
+- [run.ts](evals/run.ts) verifies the immutable v1 inputs and prepares one randomly named, migrated, seeded test database per run. Parallel workers share the verified catalog. Each has a loopback HTTP listener and one in-flight conversation. Each attempt gets a fresh evaluation identity, profile, cart, token and empty thread. The test database is dropped in cleanup. This exercises normal ownership checks. It costs less than creating 40 clusters.
+- [session.ts](evals/session.ts) sends the untouched profile and text through public endpoints. It times each real Vertex stream outside the existing provider and reads the same event protocol as React. Expected fields never enter the agent. The scripted diner may select the first matching card and ask for a preview. It checks a nonexpired, unchanged SQL preview and all items against the display and request before approving. A challenge requires another turn. Repeating the successful POST must return 409. Independent SQL reads check the profile, cart, version, preview, challenge, order lines, prices, destination and status.
+- [catalog.ts](evals/catalog.ts) computes the eligible set from archive records, including distance from the estimated city center, travel time at 20 km/h, preparation time, strict prices and all exclusions. [grade.ts](evals/grade.ts) checks matched IDs, intermediate results, actions and state. Each supplied expectation can pass, fail or remain unexercised. An absent target cannot prove confirmation or checkout safety. Clarifications and refusals are successful tasks when supported by the request and evidence. These rules interpret the v1 vocabulary. Free-form prose checks are heuristic, so review transcripts as well.
+- [store.ts](evals/store.ts) saves redacted per-attempt checkpoints by atomic rename outside the repository. Completion markers select the finished attempt. Graceful interruption drains current turns. A resumed run rejects changed fingerprints or settings, retains interrupted work and gives incomplete cases fresh sessions. A transient failure gets at most one automated retry. Abrupt process loss can leave an in-flight request unmetered or a test database behind.
+- [metrics.ts](evals/metrics.ts) separates turn clocks, provider round trips, completed MCP calls and whole conversations. The HTTP clock includes connection, setup within the chat route, discovery, inference, commerce, streaming and persistence. It excludes token issuance, initial thread load, grading queries, replay checks and human think time. Summed case durations can exceed wall time with concurrent workers. [report.ts](evals/report.ts) recomputes results and comparisons offline with a common grader fingerprint. Unknown usage or unsupported prices leave costs unset. Replays of saved evidence are deterministic. New model calls can vary.
+- [supplement.ts](evals/supplement.ts) exercises additional live conversations and typed UI actions separately. Offline tests use scripted proposals and the real HTTP, MCP and database stack. The older commerce and MCP intent translations remain independent diagnostics.

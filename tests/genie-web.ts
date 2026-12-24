@@ -35,7 +35,8 @@ const fixture: Provider = {
 };
 const db = testDatabase(readConfig(process.env).DATABASE_URL);
 const server = createServer();
-const dir = resolve(resourceRoot,'Screenshots/Phase5',live ? 'live-browser' : 'browser');
+const phase6 = process.env.CAPTURE_PHASE6 === '1';
+const dir = resolve(resourceRoot,phase6 ? 'Screenshots/Phase6' : 'Screenshots/Phase5',live ? 'live-browser' : 'browser');
 let url: string;
 let browser: Browser;
 before(async () => {
@@ -48,7 +49,7 @@ before(async () => {
   server.on('request',createApplication(db.db,{ ...readConfig(process.env), PORT:addr.port, NODE_ENV:'test',
     BETTER_AUTH_URL:url, ORDER_STEP_MS:60000 },resolve('apps/web/dist'),live ? undefined : fixture));
   browser = await chromium.launch({ channel:process.platform === 'win32' ? 'msedge' : 'chromium' });
-  if (process.env.CAPTURE_PHASE5 === '1') mkdirSync(dir,{recursive:true});
+  if (phase6 || process.env.CAPTURE_PHASE5 === '1') mkdirSync(dir,{recursive:true});
 });
 after(async () => {
   await browser?.close();
@@ -75,7 +76,7 @@ for (const [device,width,height] of [['desktop',1440,960],['tablet',820,1080],['
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth &&
         Array.from(document.querySelectorAll('.chat-log,.cart-pane,.review-card,.chat-pane,.chat-toolbar,.chat-foot'))
           .every(el=>!el.clientWidth || el.scrollWidth <= el.clientWidth + 1)), name + ' horizontal overflow');
-      if (process.env.CAPTURE_PHASE5 === '1') await page.screenshot({path:resolve(dir,device+'-'+name+'.png'),animations:'disabled'});
+      if (phase6 || process.env.CAPTURE_PHASE5 === '1') await page.screenshot({path:resolve(dir,device+'-'+name+'.png'),animations:'disabled'});
     };
     async function say(message:string,partial = false) {
       await page.getByLabel('Message Genie').fill(message);

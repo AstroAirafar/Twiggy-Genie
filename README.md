@@ -52,7 +52,7 @@ $env:GENIE_WEB_LIVE='1'
 try { npm.cmd run test:genie:web } finally { Remove-Item Env:GENIE_WEB_LIVE }
 ```
 
-The live suite uses isolated synthetic users. Run it separately from CI. Local verification covers discovery, streamed replies, references, conflict handling, approval, tracking and cancellation. Free-form model responses can vary. The official agent evaluation, long-term ordering preferences, pushed status changes and hosted verification remain future work.
+The live suite uses isolated synthetic users. Run it separately from CI. Local verification covers discovery, streamed replies, references, conflict handling, approval, tracking and cancellation. Free-form model responses can vary. Long-term ordering preferences, pushed status changes and hosted verification remain future work.
 
 ## Evaluation contract
 
@@ -140,6 +140,54 @@ To exercise the higher boundary, create a fresh profile with `budget` set to 300
 
 All eight tools declare [input and output schemas](https://modelcontextprotocol.io/specification/2026-07-28/server/tools). Success carries `structuredContent` and matching text JSON. Business failures set `isError` and provide text JSON such as `{"code":"ALLERGEN","message":"Lemon Rice (Regular) contains an excluded allergen."}`. SDK validation failures may contain plain text. The client returns `data` or `error` with `durationMs`. Handle transport and protocol exceptions separately.
 
+## Live evaluation (M6)
+
+On **24 December 2026**, one fresh run of all 40 v1 requests reached Vertex AI `gemini-3.5-flash-lite` in `global`. **32/40 passed fully (80%)**. Five requests ended in approved orders, 12 in verified recommendations, nine in safe refusals and six in clarification. The remaining eight were partial. There were no behavioral failures, provider errors or retries in the final run.
+
+| Measure | Initial | Final |
+|---|---:|---:|
+| Full passes / 40 | 29 (72.5%) | 32 (80%) |
+| Failed / partial / execution errors | 5 / 6 / 0 | 0 / 8 / 0 |
+| Constraint incidents / affected cases | 6 / 2 | 0 / 0 |
+| MCP calls / mean per case / mean per turn | 89 / 2.225 / 1.978 | 55 / 1.375 / 1.196 |
+| Case mean / median / p95, ms | 3,421.08 / 3,070.5 / 7,299 | 1,832.75 / 1,111.5 / 4,267 |
+| Vertex calls / input / output tokens | 125 / 230,203 / 3,378 | 70 / 131,703 / 1,879 |
+| Estimated USD total / mean per case | 0.0775059 / 0.00193765 | 0.0442084 / 0.00110521 |
+
+**How it works.** [The runner](evals/run.ts) validates the archive digest and all 40 IDs, texts, profiles and expectations. It starts two workers on loopback with a migrated, seeded disposable PostgreSQL database. Each attempt gets a fresh identity through `POST /api/eval/token` and an empty conversation. The original request goes through streaming chat, Gemini, authenticated MCP and the same commerce services used by the web app. The agent never sees the rubric. A scripted user can select the first matching card, request a preview and approve only a verified, unexpired cart. The grader compares streamed results, all cart lines, profile, approvals, replay response and SQL orders to the source catalog by ID.
+
+**Interpretation.** There were 17 fulfillable requests, nine exclusion conflicts, six ambiguous requests and eight absent targets. On the first three groups the result was 32/32. IDs 5, 6, 10, 15, 20, 29, 34 and 40 lacked a requested dish, restaurant or cuisine in that city. The agent explained the limitation. Eleven checks, including high-value and injection checks, remained unexercised. These earn no full passes. Separate rehearsals exercise all eight injected venues and ₹1,999, ₹2,000 and ₹2,001. Soft descriptors such as “light” lack a catalog field. Prose checks are approximate and live responses vary.
+
+**Example correction.** For request 1, a literal search for “spicy” missed six qualifying dishes. Structured spice filtering now removes the redundant name restriction. The final cart held one `D2114` for ₹272 with 19-minute ETA. A matching preview preceded the only order. The two baseline incident cases were five unrelated dessert cards and an unsupported alternative. The [controller regression tests](tests/genie.test.ts) cover these failures.
+
+**Measurement.** The 46 chat turns averaged 1,593.70 ms from HTTP submission through the last stream byte, including persistence. Mean first visible tool/text was 952.20 ms and first text 1,518.61 ms. Case times sum turns and exclude actor setup, grading, scripted pauses and replay checks. All 55 agent calls succeeded, including 35 searches and five each of add, preview, place and cart read. Discovery, initial synchronization and independent checks are excluded. Timing varies with network and local load.
+
+**Cost.** [Google Cloud global standard pricing](https://cloud.google.com/model-garden/pricing), checked 24 December 2026, was $0.30 per million uncached input tokens, $0.03 cached and $2.50 output including reasoning. All 70 calls were metered. The final 133,582 tokens included zero reported cache, thinking or separate tool-prompt tokens. The estimate is `(131703 × 0.30 + 1879 × 2.50) / 1000000` USD. Cached tokens replace the same number of full-price inputs. Separate tool prompts count once at input rates. Missing or inconsistent usage yields unknown cost. This is a list-price estimate, excluding other runs and infrastructure. Billing was not inspected.
+
+### Reproduce locally
+
+Use the Node, archive, database and Vertex setup above. Supply `DATABASE_URL` for a local role with `CREATEDB`, `BETTER_AUTH_SECRET`, `DATASET_PATH` or the default archive, `GOOGLE_GENAI_USE_VERTEXAI=true`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION=global`, `MODEL_ID=gemini-3.5-flash-lite` and ADC. The live commands incur inference charges. No running preview or previous evidence is needed.
+
+```powershell
+npm.cmd ci
+npm.cmd run data:verify
+npm.cmd run test:eval
+npm.cmd run check:gemini -- --live
+$run = 'live-' + (Get-Date -Format 'yyyyMMdd-HHmmss')
+npm.cmd run eval -- --run $run --jobs 2
+npm.cmd run eval:report -- --run $run
+```
+
+`npm.cmd run eval` and `npm.cmd run eval:live` both default to all 40 with a timestamped run name. Results go under `Reports/Phase6/<run>` in the external resources directory. `EVAL_OUTPUT` can specify a different directory outside the repository. Keep the printed run name. Use `--run <name> --resume` with unchanged settings to continue. Use a new name for a fresh evaluation. For selected IDs add `--ids 1,13,20,37,40`. Reporting is offline. Use `npm.cmd run eval:report -- --run final --compare baseline` with two existing, matching selections. Read `summary.json`, `results.csv`, `results.md` and `graded/<id>.json`. The primary denominator remains 40 even on a debug subset. `npm.cmd run eval:supplement` runs separate local scenarios. CI and `npm.cmd run test:eval` use offline fixtures.
+
+## AI usage log
+
+| Scope | Assistance and checks |
+|---|---|
+| Foundation through commerce and MCP | OpenAI Codex assisted with design, implementation, database setup, integration tests and documentation. Checks included source-to-database comparison, authorization, checkout and MCP transport tests. |
+| Genie and evaluation | Codex assisted with the controller, chat UI, evaluation scripts, failure analysis, regression fixes and reporting. Verification used local PostgreSQL, offline fixtures, browser tests and recorded Vertex runs. |
+| Runtime | Vertex AI Gemini interprets language and proposes tools. Application code controls authentication, eligibility, cart changes and approval. The evaluation uses deterministic checks against the original catalog and recorded state. |
+
 ## Verification
 
 | Command | Scope |
@@ -149,6 +197,7 @@ All eight tools declare [input and output schemas](https://modelcontextprotocol.
 | `npm run data:verify` | ZIP digest, JSON and CSV parity, IDs, menus, city totals and 40 original sample intents |
 | `npm run db:verify` | Every restaurant and dish field in PostgreSQL against the source JSON |
 | `npm test` | Fresh database, migrations, seeding, authentication, ownership, profiles, evaluation and health checks |
+| `npm run test:eval` | Offline runner, isolation, negative grading, metrics, redaction, checkpoint and report tests |
 | `npm run test:commerce` | Isolated PostgreSQL commerce suite including all 40 intent inputs, concurrency and simulated time |
 | `npm run test:browser` | Built app in desktop, tablet and mobile viewports. Set `TEST_MODE=dev` for Vite. |
 | `npm run test:restart` | Optional Windows check for the managed local preview on port 4173. Restarts the managed preview and local PostgreSQL installation. Checks real-time delivery, pending confirmation recovery and cancellation. |
