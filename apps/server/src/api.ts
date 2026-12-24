@@ -1,6 +1,6 @@
 import { currentWeather } from './genie/weather.ts';
 import { groups } from './commerce/groups.ts';
-import express, { type ErrorRequestHandler } from 'express';
+import express, { type RequestHandler, type ErrorRequestHandler } from 'express';
 import { toNodeHandler } from 'better-auth/node';
 import { apiError, currentUser, evaluationProfile, evaluationToken, profileInput, profileResponse } from '@twiggy/contracts';
 import { transaction, type Database } from '@twiggy/db';
@@ -11,6 +11,26 @@ import type { Provider } from './genie/model.ts';
 import { commerceRoutes } from './commerce/http.ts';
 import { createAuth, issueBearer } from './identity.ts';
 import { readProfile, saveProfile } from './profiles.ts';
+
+// Token creation has a process ceiling. Inference also has a per-identity
+// allowance so a busy conversation cannot consume every other user's share.
+function requestLimit(max: number, perUser = false): RequestHandler {
+  let until = 0, used = 0;
+  const counts = new Map<string,number>();
+  return (_req,res,next) => {
+    const now = Date.now();
+    if (now >= until) { until = now + 60000; used = 0; counts.clear(); }
+    const key = perUser ? res.locals.owner ?? res.locals.actor : '*';
+    const count = counts.get(key) ?? 0;
+    if (count < max && used < max * (perUser ? 10 : 1)) {
+      used++;
+      counts.set(key,count+1);
+      return next();
+    }
+    res.set('Retry-After',String(Math.ceil((until-now)/1000)));
+    res.status(429).json({message:'Too many requests. Please retry in a minute.'});
+  };
+}
 
 export function createApi(db: Database, config: ReturnType<typeof readConfig>, genie?: { access: Access; provider: Provider }) {
   const api = express.Router();
@@ -23,9 +43,10 @@ export function createApi(db: Database, config: ReturnType<typeof readConfig>, g
   api.all('/auth/*splat', toNodeHandler(auth));
   api.use(express.json());
   const forecast=(config.WEATHER_ENABLED??(config.NODE_ENV==='test'?'false':'true'))==='true'?currentWeather:undefined;
-  api.use('/groups',groups(db,identity,config.ORDER_STEP_MS,genie?.provider,forecast));
+  const inference = requestLimit(config.GENIE_REQUESTS_PER_MINUTE,true);
+  api.use('/groups',groups(db,identity,config.ORDER_STEP_MS,genie?.provider,forecast,config.GROUP_INVITE_TTL_SECONDS,inference));
 
-  api.post('/eval/token', async (req, res) => {
+  api.post('/eval/token', requestLimit(config.TOKEN_REQUESTS_PER_MINUTE), async (req, res) => {
     const parsed = evaluationProfile.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: 'Invalid evaluation profile.' });
     const token = await transaction(db.pool, async client => {
@@ -34,7 +55,7 @@ export function createApi(db: Database, config: ReturnType<typeof readConfig>, g
       );
       const owner = rows[0]!.id;
       await saveProfile(client, owner, parsed.data);
-      return issueBearer(client, owner);
+      return issueBearer(client, owner, config.EVAL_TOKEN_TTL_SECONDS);
     });
     res.json(evaluationToken.parse({ token }));
   });
@@ -58,7 +79,7 @@ export function createApi(db: Database, config: ReturnType<typeof readConfig>, g
     res.json(profileResponse.parse({ profile }));
   });
 
-  if (genie) api.use('/genie', genieRoutes(db, { identify, origins }, genie.access, genie.provider,forecast));
+  if (genie) api.use('/genie', genieRoutes(db, { identify, origins }, genie.access, genie.provider,forecast,inference));
   api.use(commerceRoutes(db, { identify, origins }, config.ORDER_STEP_MS));
 
   const onError: ErrorRequestHandler = (error, _req, res, next) => {

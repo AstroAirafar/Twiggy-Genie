@@ -24,7 +24,7 @@ export function createAuth(db: Database, config: ReturnType<typeof readConfig>) 
   async function identify(req: Request, res: Response) {
     const header = req.get('authorization');
     if (header !== undefined) {
-      const id = await resolveBearer(db.pool, header, config.EVAL_TOKEN_TTL_SECONDS);
+      const id = await resolveBearer(db.pool, header);
       return id ? { id, kind: 'evaluation' as const, user: null } : null;
     }
     const { response: session, headers } = await auth.api.getSession({
@@ -47,24 +47,24 @@ function digest(token: string) {
   return createHash('sha256').update(token).digest();
 }
 
-export async function issueBearer(db: Connection, owner: string) {
+export async function issueBearer(db: Connection, owner: string, ttlSeconds: number) {
   const token = randomBytes(32).toString('base64url');
   const result = await db.query(`
-    INSERT INTO bearer_tokens (owner_id, digest)
-    SELECT id, $2 FROM identities WHERE id = $1 AND kind = 'evaluation'
-  `, [owner, digest(token)]);
+    INSERT INTO bearer_tokens (owner_id, digest, expires_at)
+    SELECT id, $2, now() + $3::integer * interval '1 second' FROM identities WHERE id = $1 AND kind = 'evaluation'
+  `, [owner, digest(token), ttlSeconds]);
   if (result.rowCount !== 1) throw new Error('Evaluation identity required');
   return token;
 }
 
-export async function resolveBearer(db: Connection, authorization: string | undefined, ttlSeconds: number) {
+export async function resolveBearer(db: Connection, authorization: string | undefined) {
   const token = /^Bearer +([\w-]{43})$/i.exec(authorization ?? '')?.[1];
   if (!token) return null;
-  // Check the original issuance time on every lookup, including open stream revalidation.
+  // Check the fixed deadline on every lookup, including open stream revalidation.
   const { rows } = await db.query<{ owner_id: string }>(`
     SELECT b.owner_id FROM bearer_tokens b JOIN identities i ON i.id = b.owner_id
     WHERE b.digest = $1 AND i.kind = 'evaluation'
-      AND b.created_at + $2::integer * interval '1 second' > now()
-  `, [digest(token), ttlSeconds]);
+      AND b.expires_at > now()
+  `, [digest(token)]);
   return rows[0]?.owner_id ?? null;
 }

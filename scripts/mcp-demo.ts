@@ -12,7 +12,7 @@ const res = await fetch(new URL('/api/eval/token', url), {
 assert.equal(res.status, 200, 'Start the application before running the demo.');
 const { token } = evaluationToken.parse(await res.json());
 const me = await fetch(new URL('/api/me', url), { headers: { authorization: 'Bearer ' + token } });
-console.log('Demo evaluation user', currentUser.parse(await me.json()).id);
+assert.equal(currentUser.parse(await me.json()).kind, 'evaluation');
 const client = await connectMcp(url, token);
 try {
   console.log('Connected', client.server, client.tools.map(t => t.name));

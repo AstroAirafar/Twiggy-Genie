@@ -65,7 +65,7 @@ async function issue(origin = base) {
   return { id:actor.id as string, headers, token:result.token as string };
 }
 async function age(owner: string, seconds: number) {
-  const result = await db.pool.query(`UPDATE bearer_tokens SET created_at = now() - $2::int * interval '1 second'
+  const result = await db.pool.query(`UPDATE bearer_tokens SET expires_at = expires_at - $2::int * interval '1 second'
     WHERE owner_id = $1`, [owner,seconds]);
   assert.equal(result.rowCount, 1);
 }
@@ -83,17 +83,17 @@ test('default lifetime is exclusive at exactly 24 hours, independent of recent u
   const user = await issue();
   // PostgreSQL now() stays fixed across this transaction for an exact equality check.
   await transaction(db.pool, async client => {
-    const resolve = () => resolveBearer(client, user.headers.authorization, defaults.EVAL_TOKEN_TTL_SECONDS);
-    await client.query(`UPDATE bearer_tokens SET created_at=now()-interval '24 hours'+interval '1 microsecond'
+    const resolve = () => resolveBearer(client, user.headers.authorization);
+    await client.query(`UPDATE bearer_tokens SET expires_at=now()+interval '1 microsecond'
       WHERE owner_id=$1`, [user.id]);
     assert.equal(await resolve(), user.id);
-    await client.query("UPDATE bearer_tokens SET created_at=now()-interval '24 hours' WHERE owner_id=$1", [user.id]);
+    await client.query("UPDATE bearer_tokens SET expires_at=now() WHERE owner_id=$1", [user.id]);
     assert.equal(await resolve(), null);
   });
   assert.equal((await request(base, '/api/me', user.headers)).status, 401);
 });
 
-test('configured lifetime applies to existing and new tokens across REST, Genie and MCP', async () => {
+test('issuance lifetime stays fixed across REST, Genie and MCP despite different instance settings', async () => {
   for (const origin of [base, shorter]) {
     const user = await issue(origin);
     await age(user.id, 30);
@@ -108,7 +108,12 @@ test('configured lifetime applies to existing and new tokens across REST, Genie 
     // Loading a thread also uses the request-scoped internal MCP grant.
     assert.equal((await request(shorter, path, user.headers)).status, 200);
     await age(user.id, 121);
-    assert.equal((await request(base, '/api/me', user.headers)).status, 200);
+    const after = origin === shorter ? 401 : 200;
+    for (const app of [base,shorter]) {
+      assert.equal((await request(app, '/api/me',user.headers)).status,after);
+      if (after===401) assert.equal((await request(app,'/mcp',user.headers,{})).status,401);
+    }
+    if (origin === base) await age(user.id, 86400);
     for (const route of ['/api/me','/api/session','/api/profile','/api/cart','/api/orders',
       '/api/orders/stream','/api/genie',path]) {
       assert.equal((await request(shorter, route, user.headers)).status, 401, route);

@@ -50,7 +50,32 @@ flowchart LR
 
 `apps/web` serves the guide, account forms and a manual ordering interface. Vite proxies API calls during development. In a production build `apps/server` serves both the bundle and Express routes on one origin. Same-origin cookies simplify session handling. A server restart affects both surfaces. The city guide uses a small, verified static summary. Catalog records live in PostgreSQL.
 
-`GET /healthz` checks that the process responds. `GET /readyz` runs `SELECT 1` through the bounded pool and returns 503 during database outages. The separate `db:verify` command checks catalog readiness. `packages/contracts` validates status, input, profile, identity and token payloads. `scripts/resources.ts` loads optional external configuration without putting credentials in the web bundle.
+`GET /healthz` checks that the process responds. `GET /readyz` checks the migration 007 marker and the final catalog dish through the bounded pool and returns 503 during database outages. The separate `db:verify` command checks catalog readiness. `packages/contracts` validates status, input, profile, identity and token payloads. `scripts/resources.ts` loads optional external configuration without putting credentials in the web bundle.
+
+## Proposed Cloud Run deployment
+
+```mermaid
+flowchart TB
+    Commit["Reviewed Git commit"] --> Build["Cloud Build"]
+    Build --> Image["Artifact Registry digest"]
+    Image --> Job["One-task preparation job"]
+    Image --> Web["Cloud Run service • one HTTPS origin"]
+    Archive["Pinned v1 archive"] --> Job
+    Secrets["Secret Manager"] --> Web
+    Secrets --> Job
+    Browser["React browser"] <-->|"HTTPS, NDJSON, SSE"| Web
+    External["Independent MCP clients"] <-->|"Streamable HTTP"| Web
+    Web <-->|"Attached identity and ADC"| Model["Vertex AI Gemini"]
+    Web -->|"City only"| Conditions["Open-Meteo"]
+    Job -->|"DDL and verified import"| SQL[("Cloud SQL PostgreSQL")]
+    Web <-->|"Unix socket, pool and LISTEN"| SQL
+```
+
+[Deployment](DEPLOYMENT.md) defines the image, job, origins, credentials and sizing. Each replica binds to the injected port on all interfaces. It creates a single pool, a simulator and at most one dedicated listener per event topic. Connection failures invalidate the affected streams. Browser reconnection opens a fresh subscription and reads committed state. Normal requests can land on any replica. The short-lived internal MCP credential is the exception. Genie invokes the same process over loopback and destroys its grant on completion. No caller needs affinity across requests.
+
+A process accepts up to 120 new evaluation profiles per minute by default. Authenticated chat turns and group suggestions share a 60 per user and 600 per process minute limit. Each fixed window is local and bounds its own counters. Rate limiting complements provider quotas. It cannot guarantee a bill across replicas. Trusted external browser origins for MCP are opt-in and have no effect on cookie authentication. The configured public HTTPS origin selects Secure cookies even when the proxy terminates TLS. Client-supplied forwarding headers cannot change that origin.
+
+The job verifies the archive before changing schema. It serializes migration transactions and uses a second transaction for seeding. A failed import can leave a migrated database, so require a successful job and the read-back comparison before serving traffic. A database-backed schedule makes duplicate simulator ticks safe. A warm instance with continuous CPU minimizes delays. SIGTERM stops scheduling and accepting connections. Short requests get five seconds to drain before remaining sockets close and listeners release. Pool shutdown has an overall nine-second process deadline. Interrupted clients must reread authoritative state before attempting another write.
 
 ## Data model
 
@@ -60,7 +85,7 @@ flowchart LR
 | `user`, `account`, `session`, `verification` | Better Auth user, linked credential and session rows, and its standard verification store |
 | `identities` | UUID owner for each browser or evaluation user. A browser owner references one unique auth user. Evaluation owners have no login. |
 | `profiles` | Zero or one profile per owner, including a version, location source, diet, allergen array and nullable budget |
-| `bearer_tokens` | Indexed token digest, owner and database issuance timestamp |
+| `bearer_tokens` | Indexed token digest, owner, issuance time and fixed expiry |
 | `carts`, `cart_items` | One versioned cart per identity. Each dish appears once per cart, with a line UUID and quantity. |
 | `order_previews` | Confirmation UUID, owner and cart foreign key, versions, priced JSON snapshot, expiry, challenge, refusal and consumption state |
 | `orders`, `order_items` | One order per confirmation, destination snapshot, original quantities and prices, current status, next deadline and persisted step length |
@@ -70,21 +95,62 @@ flowchart LR
 
 `packages/db` applies ordered SQL in a transaction under a PostgreSQL advisory lock. Checksums normalize line endings and reject edited history. Add another numbered migration for schema changes. The initial auth schema matches Better Auth 1.7.31. Tests check its migration plan for drift.
 
-The importer validates the original archive before a transaction upserts restaurants and then dishes by ID. It compares ordered rows against both JSON arrays before commit. A mismatch rolls the import back. No catalog deletion occurs. Dish names can repeat. Zero spice, allergen order, closed restaurants and untrusted descriptions remain intact. Only the verification and evaluation processes load the 40 sample intents.
+The importer validates the original archive before a transaction upserts restaurants and then dishes by ID. It compares ordered rows against both JSON arrays before commit. A mismatch rolls the import back. No catalog deletion occurs. Dish names can repeat. Zero spice, allergen order, closed restaurants and untrusted descriptions remain intact. The initialization job also validates the 40 sample intents. The HTTP server needs neither the archive nor the examples.
+
+```mermaid
+erDiagram
+    USER ||--o{ SESSION : authenticates
+    USER o|--|| IDENTITY : maps
+    IDENTITY ||--o{ BEARER_TOKEN : owns
+    IDENTITY ||--o| PROFILE : configures
+    IDENTITY ||--o| CART : edits
+    CART ||--o{ CART_ITEM : contains
+    RESTAURANT ||--|{ DISH : serves
+    DISH ||--o{ CART_ITEM : prices
+    CART ||--o{ PREVIEW : snapshots
+    PREVIEW ||--o| CUSTOMER_ORDER : authorizes
+    CUSTOMER_ORDER ||--|{ ORDER_ITEM : freezes
+    CUSTOMER_ORDER ||--|{ ORDER_EVENT : advances
+    IDENTITY ||--o{ THREAD : owns
+    THREAD ||--o{ TURN : records
+    IDENTITY ||--o{ GROUP_MEMBER : participates
+    MEAL_GROUP ||--|{ GROUP_MEMBER : includes
+    GROUP_MEMBER ||--o{ GROUP_LINE : contributes
+    MEAL_GROUP o|--o| CUSTOMER_ORDER : combines
+```
 
 ## Identity and profile flow
 
 1. Express routes `/api/auth/*` to [Better Auth](https://better-auth.com/docs/integrations/express) before JSON parsing. Better Auth handles password hashing, persisted sessions and cookie verification. A database trigger creates the browser owner with the user.
 2. `GET /api/session` restores a signed-in user or returns null. `GET /api/me` requires authentication. TanStack Query holds account state in memory and clears it on logout.
-3. `POST /api/eval/token` inserts a fresh evaluation owner, profile and token digest in one transaction. A cryptographically random 32-byte token is returned once. Only its SHA-256 digest is stored alongside the owner and issuance time.
+3. `POST /api/eval/token` inserts a fresh evaluation owner, profile and token digest in one transaction. A cryptographically random 32-byte token is returned once. Only its SHA-256 digest is stored alongside the owner, issuance time and deadline.
 4. When an Authorization header is present the server checks it against evaluation identities. Invalid credentials fail even alongside a valid cookie. Otherwise the verified session determines the browser owner. Profile queries take that owner from the server. Clients cannot select an owner in a profile payload.
 5. `PUT /api/profile` replaces the authenticated profile and increments its version. Without a coordinate pair it uses the mean latitude and longitude of all restaurants in the chosen city and marks the estimate. No address is sent to a geocoding service. An unset budget stays null.
 
 ### Evaluation token lifetime
 
-The shared bearer resolver accepts an evaluation token only while PostgreSQL time is strictly earlier than `bearer_tokens.created_at` plus `EVAL_TOKEN_TTL_SECONDS`. Each lookup runs as a fresh database statement. The default is 86,400 seconds (24 hours). Startup rejects values outside the positive 32-bit integer range. No migration or cleanup job is required. Changing the setting and restarting recalculates eligibility for all stored tokens, so increasing it can make a previously expired token valid again.
+Issuance sets `expires_at` from PostgreSQL time plus `EVAL_TOKEN_TTL_SECONDS`, a positive 32-bit integer with a one-day default. REST, SSE and MCP compare the stored value strictly against database time. Use never extends it. Other replicas and later settings cannot shorten or reactivate an existing token. Migration 007 retires legacy evaluation credentials because their original setting cannot be reconstructed. Identity, profile, order, group and conversation rows are retained.
 
 Protected HTTP and MCP requests reject an expired bearer with HTTP 401, even when a valid browser cookie accompanies it. An open tracking stream uses the same resolver before each batch and on idle heartbeats. Expiry leaves all customer records intact. A new token request creates a separate identity. Better Auth sessions, internal request-scoped MCP grants and checkout confirmation deadlines have independent lifecycles.
+
+```mermaid
+sequenceDiagram
+    participant C as Evaluator
+    participant E as Express
+    participant D as PostgreSQL
+    participant M as MCP
+    C->>E: POST /api/eval/token with profile
+    E->>D: Create owner, profile, digest and deadline atomically
+    E-->>C: Raw bearer once
+    C->>M: Discover or call with Authorization
+    M->>D: Resolve digest, evaluation owner and deadline
+    alt Missing or expired
+        M-->>C: HTTP 401
+    else Valid
+        M->>D: Typed commerce operation for this owner
+        M-->>C: Structured result or business error
+    end
+```
 
 ## Commerce and checkout
 
@@ -103,6 +169,28 @@ The distance calculation uses a 6,371 km Earth radius. Each line ETA is `prep_mi
 5. A background loop locks due orders with `FOR UPDATE SKIP LOCKED` and replays elapsed transitions using persisted deadlines. Status and events commit together. Cancellation locks the same order, processes elapsed steps and stops future progression. Delivered and cancelled orders retain history. The browser follows durable event IDs through SSE and can also refresh on request.
 
 The offline MCP and Gemini diagnostics remain separate from commerce. Delivery and group streams share the listener implementation.
+
+```mermaid
+flowchart TD
+    Request["Chat, REST or MCP"] --> Filter{"Open, diet, allergens and budget?"}
+    Filter -->|No| Stop["Refuse or clarify"]
+    Filter -->|Yes| Cart["Versioned cart"]
+    Cart --> Preview["Price and freeze owner, items, profile and ETA"]
+    Preview --> Approve{"Explicit approval?"}
+    Approve -->|No| Decline["Decline or edit"]
+    Decline --> Cart
+    Approve -->|Yes| Lock["Lock preview, check owner, reprice and validate deadline"]
+    Lock -->|Stale or used| Stop
+    Lock -->|Valid| High{"Total above INR 2000?"}
+    High -->|No| Write["Consume once and create order atomically"]
+    High -->|Yes| Again["Require second independent approval"]
+    Again -->|Valid challenge and fresh checks| Write
+    Write --> Event["Persist event and notify"]
+    Event --> Sim["Locked scheduled transitions"]
+    Sim --> SSE["SSE snapshot and live updates"]
+    Sim --> Past["Delivered lines by contributor"]
+    Past -->|Recheck before reuse| Filter
+```
 
 ## MCP transport and tools
 
@@ -188,7 +276,36 @@ Writes serialize on the group row. A per-person version rejects stale edits with
 
 Only the owner can close, reopen, cancel, preview or authorize placement. A group-linked preview uses the owner's cart header for the existing foreign key. Personal items remain untouched. Approval locks and revalidates the frozen membership, group version, prices, eligibility, destination, totals and ETA. The maximum line ETA is the group estimate. Explicit group caps block excess. Guest budget excess requires correction and the host may explicitly review a profile overrun. An unexpired, unused confirmation must match the group. A second independent token is required strictly above ₹2,000. A transaction consumes the preview and links one order to the group. Receipts use unique line IDs so two people can order the same dish. An order-event trigger wakes group subscribers for subsequent stages and cancellation. Delivered preference history joins the original contributor by line ID.
 
+```mermaid
+sequenceDiagram
+    participant H as Organizer
+    participant D as PostgreSQL
+    participant G as Guest
+    H->>D: Create group and store invitation digest
+    H-->>G: Send private fragment link
+    G->>D: Authenticate and join with invitation
+    par Member edits
+        H->>D: Own lines and member version
+    and
+        G->>D: Own lines and member version
+    end
+    D-->>H: Refresh hint after serialized writes
+    D-->>G: Refresh hint without private address
+    H->>D: Close reviewed group version and approve preview
+    D-->>G: Refresh projected receipt and timeline
+```
+
 ## End-to-end evaluation
+
+```mermaid
+flowchart LR
+    Archive["40 original profiles and messages"] --> Worker["Isolated HTTP sessions"]
+    Worker --> Genie["Genie, Vertex and MCP"]
+    Genie --> Trace["Traces, SQL state and metering"]
+    Rubric["Original expectations"] --> Grade["Independent grading"]
+    Trace --> Grade
+    Grade --> Summary["Pass, partial, failure, cost, latency and constraints"]
+```
 
 ```text
 Original ZIP → sample validation → session → evaluation login → chat POST → Vertex

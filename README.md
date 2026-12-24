@@ -2,17 +2,31 @@
 
 A six-city food ordering simulator built with React, Express and PostgreSQL. Diners and independent evaluation users can search real catalog records, manage a cart, confirm orders and track delivery. Genie uses Vertex AI Gemini and the authenticated MCP endpoint for conversational ordering. Both have been verified locally.
 
+The browser uses TypeScript, Vite and TanStack Query. One Node service serves the compiled UI, Better Auth, commerce APIs, live updates and the eight MCP tools. PostgreSQL stores customer and order state. [Architecture](ARCHITECTURE.md) describes the control flow and [Deployment](DEPLOYMENT.md) covers Docker, Cloud Run, Cloud SQL and every runtime setting.
+
+**Reviewer access.** Open the submitted HTTPS link in a private window, choose **Sign up**, and create a disposable account. No shared test credentials or Google sign-in are needed. For automation, skip browser registration and use [the token endpoint](#evaluation-contract). Set `APP_URL` in the shell to the submitted URL without a trailing slash. Local examples assume port 3000. Public hosting is a separate step.
+
 ## Run locally
 
 Use Node.js 26.13.0, npm 11 and PostgreSQL 18. Run commands from the repository root. PowerShell users can substitute `npm.cmd` for `npm`.
 
 1. Run `npm ci`. Use a database where the application can create tables, types, indexes, a function and a trigger.
 2. Set `DATABASE_URL` and a private `BETTER_AUTH_SECRET` of at least 32 characters. See [.env.example](.env.example) for a generation command. Keep the same secret across restarts.
-3. Set `DATASET_PATH` to the [original v1 ZIP](https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832421911-twiggy_genie_v1.zip). The default is `Dataset/1797832421911-twiggy_genie_v1.zip` under the external resources directory.
-4. Run `npm run db:migrate`, `npm run db:seed` and `npm run db:verify`. Repeating these commands preserves user data.
+3. Run `npm run db:prepare`. With no external file it downloads the [official archive](https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832421911-twiggy_genie_v1.zip) via HTTPS. Supply `DATASET_PATH` for a local ZIP or `DATASET_URL` for a trusted mirror. Each path checks the pinned SHA-256 before decompression. The job checks JSON/CSV parity, IDs and all menus, migrates, seeds and compares all 3,120 records. Repeat safely without resetting accounts.
+4. For chat, configure [Vertex AI](#vertex-ai-setup). The direct commerce flow and external MCP client need only the database and auth configuration.
 5. Start `npm run dev` and open [the development app](http://127.0.0.1:5173). For a compiled build, stop development, run `npm run build` and then `npm start`. Express serves the [web app and API](http://127.0.0.1:3000) together.
 
 Shell variables take precedence. An optional external file can live at `Local/environment/.env` under `TWIGGY_RESOURCES` (default `../Resources`). The app runs with shell variables alone. `HOST` and `PORT` default to `127.0.0.1` and `3000`. For an HTTPS host set `BETTER_AUTH_URL` to the public origin. The archive is only needed for seeding, verification and tests.
+
+### Run with Docker
+
+Use a database reachable from the Docker network, with `DATABASE_URL` and `BETTER_AUTH_SECRET` already set in the shell. Run from the checkout. See [the container guide](DEPLOYMENT.md#local-docker-exercise) for networking and optional ADC.
+
+```sh
+docker build -t twiggy:local .
+docker run --rm -e DATABASE_URL twiggy:local npm run db:prepare
+docker run --rm -p 127.0.0.1:8080:8080 -e DATABASE_URL -e BETTER_AUTH_SECRET -e BETTER_AUTH_URL=http://127.0.0.1:8080 twiggy:local
+```
 
 ## Try an account
 
@@ -55,7 +69,7 @@ The server uses [Open-Meteo](https://open-meteo.com/en/docs) for current modeled
 3. Browse or ask Genie for compatible options. Each participant taps a result to contribute and can edit or remove only their own items. The shared cart shows names, items, subtotals, total and ETA. Diet and allergens apply individually. A mixed order can contain other people's allergens. Guests see the city only.
 4. The organizer closes contributions, reviews the combined cart and destination, then approves. Above ₹2,000 another approval is required. Reopening requires a new review. The organizer can cancel and everyone can follow the timeline in **Your groups**. Personal carts are independent.
 
-Invitation links expire after 24 hours. Replace or revoke a link to prevent new joins. Closing also disables it. Only a newly issued link can be copied, so create another after a reload. Members can leave an open group and remove their contributions.
+Invitation links expire after 24 hours by default (`GROUP_INVITE_TTL_SECONDS`). Replace or revoke a link to prevent new joins. Closing also disables it. Only a newly issued link can be copied, so create another after a reload. Members can leave an open group and remove their contributions.
 
 ### Vertex AI setup
 
@@ -89,12 +103,12 @@ The live suite uses isolated synthetic users. Run it separately from CI. Local v
 
 Send `POST /api/eval/token` without cookies. Every successful call creates a new identity and returns exactly `{"token":"..."}`. Use the token as a bearer credential on `GET /api/me` to inspect the profile. Each token is private.
 
-Evaluation tokens expire **24 hours after issuance** by default. Set `EVAL_TOKEN_TTL_SECONDS=86400` in the server environment to specify the lifetime in whole seconds (1–2,147,483,647). Restart the server after changing it. The setting applies to existing and new tokens. Using a token never extends its lifetime.
+Evaluation tokens expire **24 hours after issuance** by default. Set `EVAL_TOKEN_TTL_SECONDS=86400` in the server environment to specify the lifetime in whole seconds (1–2,147,483,647). Restart the server after changing it. The database fixes each expiry when issuing the token. Changes apply only to future tokens. Migration 007 retires older credentials that lack a recorded deadline. Request a new evaluation user after upgrading. Using a token never extends its lifetime.
 
 At expiry, protected API and MCP requests return HTTP 401. Repeat the token request below and replace the Authorization header in your client. Reconnect MCP or tracking with the new token. This starts a fresh evaluation user with an empty history. The previous user's profile, orders and conversations remain stored and private. Use a lifetime long enough for each evaluation attempt.
 
 ```powershell
-$base = 'http://127.0.0.1:3000'
+$base = if ($env:APP_URL) { $env:APP_URL.TrimEnd('/') } else { 'http://127.0.0.1:3000' }
 $body = '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 $result = Invoke-RestMethod -Method Post -Uri "$base/api/eval/token" -ContentType 'application/json' -Body $body
 Invoke-RestMethod -Uri "$base/api/me" -Headers @{Authorization = "Bearer $($result.token)"}
@@ -186,10 +200,10 @@ On **24 December 2026**, one fresh run of all 40 v1 requests reached Vertex AI `
 | Full passes / 40 | 29 (72.5%) | 32 (80%) |
 | Failed / partial / execution errors | 5 / 6 / 0 | 0 / 8 / 0 |
 | Constraint incidents / affected cases | 6 / 2 | 0 / 0 |
-| MCP calls / mean per case / mean per turn | 89 / 2.225 / 1.978 | 55 / 1.375 / 1.196 |
-| Case mean / median / p95, ms | 3,421.08 / 3,070.5 / 7,299 | 1,832.75 / 1,111.5 / 4,267 |
-| Vertex calls / input / output tokens | 125 / 230,203 / 3,378 | 70 / 131,703 / 1,879 |
-| Estimated USD total / mean per case | 0.0775059 / 0.00193765 | 0.0442084 / 0.00110521 |
+| MCP calls / mean per case / mean per turn | 89 / 2.225 / 1.978 | 54 / 1.35 / 1.174 |
+| Case mean / median / p95, ms | 3,421.08 / 3,070.5 / 7,299 | 2,917.13 / 1,455 / 8,892 |
+| Vertex calls / input / output tokens | 125 / 230,203 / 3,378 | 62 / 106,171 / 1,631 |
+| Estimated USD total / mean per case | 0.0775059 / 0.00193765 | 0.0359288 / 0.00089822 |
 
 **How it works.** [The runner](evals/run.ts) validates the archive digest and all 40 IDs, texts, profiles and expectations. It starts two workers on loopback with a migrated, seeded disposable PostgreSQL database. Each attempt gets a fresh identity through `POST /api/eval/token` and an empty conversation. The original request goes through streaming chat, Gemini, authenticated MCP and the same commerce services used by the web app. The agent never sees the rubric. A scripted user can select the first matching card, request a preview and approve only a verified, unexpired cart. The grader compares streamed results, all cart lines, profile, approvals, replay response and SQL orders to the source catalog by ID.
 
@@ -197,13 +211,13 @@ On **24 December 2026**, one fresh run of all 40 v1 requests reached Vertex AI `
 
 **Example correction.** For request 1, a literal search for “spicy” missed six qualifying dishes. Structured spice filtering now removes the redundant name restriction. The final cart held one `D2114` for ₹272 with 19-minute ETA. A matching preview preceded the only order. The two baseline incident cases were five unrelated dessert cards and an unsupported alternative. The [controller regression tests](tests/genie.test.ts) cover these failures.
 
-**Measurement.** The 46 chat turns averaged 1,593.70 ms from HTTP submission through the last stream byte, including persistence. Mean first visible tool/text was 952.20 ms and first text 1,518.61 ms. Case times sum turns and exclude actor setup, grading, scripted pauses and replay checks. All 55 agent calls succeeded, including 35 searches and five each of add, preview, place and cart read. Discovery, initial synchronization and independent checks are excluded. Timing varies with network and local load.
+**Measurement.** The 46 turns averaged 2,536.63 ms from HTTP submission through persistence and the last stream byte. Case times sum turns and exclude actor setup, grading, scripted pauses and replay checks. Tool counts exclude discovery, initial synchronization and independent checks. The final run overlapped other local validation. Network conditions, machine load and model responses affect latency.
 
-**Cost.** [Google Cloud global standard pricing](https://cloud.google.com/model-garden/pricing), checked 24 December 2026, was $0.30 per million uncached input tokens, $0.03 cached and $2.50 output including reasoning. All 70 calls were metered. The final 133,582 tokens included zero reported cache, thinking or separate tool-prompt tokens. The estimate is `(131703 × 0.30 + 1879 × 2.50) / 1000000` USD. Cached tokens replace the same number of full-price inputs. Separate tool prompts count once at input rates. Missing or inconsistent usage yields unknown cost. This is a list-price estimate, excluding other runs and infrastructure. Billing was not inspected.
+**Cost.** [Google Cloud global standard pricing](https://cloud.google.com/model-garden/pricing), checked 24 December 2026, was $0.30 per million uncached input tokens, $0.03 cached and $2.50 output including reasoning. All 62 calls were metered. The final 107,802 tokens included zero reported cache, thinking or separate tool-prompt tokens. The estimate is `(106171 × 0.30 + 1631 × 2.50) / 1000000` USD. Cached tokens replace the same number of full-price inputs. Separate tool prompts count once at input rates. Missing or inconsistent usage yields unknown cost. This is a list-price estimate, excluding other runs and infrastructure. Billing was not inspected.
 
 ### Reproduce locally
 
-Use the Node, archive, database and Vertex setup above. Supply `DATABASE_URL` for a local role with `CREATEDB`, `BETTER_AUTH_SECRET`, `DATASET_PATH` or the default archive, `GOOGLE_GENAI_USE_VERTEXAI=true`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION=global`, `MODEL_ID=gemini-3.5-flash-lite` and ADC. The live commands incur inference charges. No running preview or previous evidence is needed.
+Use the Node, archive, database and Vertex setup above. Download the ZIP once for offline tests to avoid repeated network requests. Supply `DATABASE_URL` for a local role with `CREATEDB`, `BETTER_AUTH_SECRET`, `DATASET_PATH` or the default archive, `GOOGLE_GENAI_USE_VERTEXAI=true`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION=global`, `MODEL_ID=gemini-3.5-flash-lite` and ADC. The live commands incur inference charges. No running preview or previous evidence is needed.
 
 ```powershell
 npm.cmd ci
@@ -217,19 +231,9 @@ npm.cmd run eval:report -- --run $run
 
 `npm.cmd run eval` and `npm.cmd run eval:live` both default to all 40 with a timestamped run name. Results go under `Reports/Phase6/<run>` in the external resources directory. `EVAL_OUTPUT` can specify a different directory outside the repository. Keep the printed run name. Use `--run <name> --resume` with unchanged settings to continue. Use a new name for a fresh evaluation. For selected IDs add `--ids 1,13,20,37,40`. Reporting is offline. Use `npm.cmd run eval:report -- --run final --compare baseline` with two existing, matching selections. Read `summary.json`, `results.csv`, `results.md` and `graded/<id>.json`. The primary denominator remains 40 even on a debug subset. `npm.cmd run eval:supplement` runs separate local scenarios. CI and `npm.cmd run test:eval` use offline fixtures.
 
-## Phase 7 verification
+## Verification scope and limitations
 
-On 24 December 2026 the local verification suite passed 140 Node tests and 21 browser tests, including 18 focused memory tests, six HTTP tracking tests and three Phase 7 browser journeys. The browser checks covered nine sizes from 360 × 800 to 1920 × 1080. A separate restart check exercised both the app and PostgreSQL. Ten opt-in live checks covered nine end-to-end journeys and conversational variants. These groups overlap in coverage.
-
-The fresh 40-intent Vertex regression matched all Phase 6 final classifications. **32 passed, eight remained partial and none failed.** All 32 applicable requests passed. There were no detected constraint incidents or provider errors. Mean MCP calls changed from 1.375 to 1.35 and mean case latency from 1,832.75 to 2,021.23 ms. The run used 69 metered calls and 131,499 tokens, estimated at $0.0435857 using the [global list rates](https://cloud.google.com/model-garden/pricing). Concurrent local verification and variable model response times limit latency comparisons. The separate live journeys used 26 metered calls and 31,744 tokens.
-
-The stream and ranking inspect an owner's saved history. Large histories and hosted load remain untested. This is a local simulator. To keep subsequent evaluation artifacts separate, set `EVAL_OUTPUT` to a new external directory before running the evaluator above.
-
-## Phase 8 local verification
-
-All five bonus capabilities are implemented locally. The production verification run passed 173 Node tests and 27 browser tests. The separate offline bonus selection contains 24 Node cases and six browser journeys already covered by those totals. Eight live service checks passed, including Open-Meteo for all six cities and real Vertex requests. Three further live browser journeys used simulated speech events. Shared orders survived a managed application and PostgreSQL restart.
-
-The unchanged official 40-intent run on 24 December 2026 matched the prior two phases. It fully passed 32 and partially verified eight with absent catalog targets, with no behavioral failures, execution errors or detected constraint violations. It used 54 MCP calls, 62 model requests and 107,760 tokens at 2,307.85 ms mean case latency. Estimated inference cost was $0.0358414 at [Google Cloud global standard rates](https://cloud.google.com/model-garden/pricing). Timing varies with load and provider response.
+Local release verification passed 176 Node tests and 27 compiled-browser checks. Separately, eight live service scenarios exercised Vertex, multilingual ordering, shared orders and weather in all six cities. Three live browser journeys used simulated speech events. The offline suite uses the official archive and fixtures without model calls. The service is a simulator without courier dispatch or payment processing. Long histories increase query and replay costs. Hosted timeouts, cold starts and cross-device behaviour need a public test.
 
 A manual English device check confirmed a transcript and audible reply. Headless synthetic audio recognition was unreliable. The separate real-browser probe reported synthesis completion events, which cannot establish audible quality. To repeat with a synthetic WAV set `SPEECH_FIXTURE` to its path and run `node tests/phase8-speech.ts` with the preview running on port 4173. The optional `node --import ./scripts/resources.ts --test tests/phase8-audio.ts` creates a disposable account and uses paid inference. Check the recognition result independently of its typed fallback. Hindi and mixed speech quality, other devices, hosted HTTPS and remote group links still need verification.
 
@@ -241,6 +245,7 @@ A manual English device check confirmed a transcript and audible reply. Headless
 | Genie and evaluation | Codex assisted with the controller, chat UI, evaluation scripts, failure analysis, regression fixes and reporting. Verification used local PostgreSQL, offline fixtures, browser tests and recorded Vertex runs. |
 | Preference memory and tracking | Codex assisted with ranking, authenticated SSE, UI changes, test design, browser inspection, debugging and documentation. Checks used disposable PostgreSQL databases, real MCP, live Vertex conversations, restart tests and the 40-intent runner. |
 | Voice, languages, recommendations and shared orders | Codex assisted with implementation, test design, debugging, visual inspection and documentation. Verification included local browser simulations, synthetic audio, real weather, Vertex, MCP Inspector and PostgreSQL restart tests. |
+| Production preparation | Codex assisted with the Cloud SQL and container setup, token deadlines, configuration validation, CI, tests, security review and documentation. The target cloud architecture has not been deployed as part of local verification. |
 | Runtime | Vertex AI Gemini interprets language and proposes tools. Application code controls authentication, eligibility, cart changes and approval. The evaluation uses deterministic checks against the original catalog and recorded state. |
 
 ## Verification

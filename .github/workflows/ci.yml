@@ -36,3 +36,15 @@ jobs:
       - run: npm run test:browser
         env:
           TEST_MODE: dev
+
+      - name: Build and exercise the non-root production image locally
+        run: |
+          docker build -t twiggy:ci .
+          docker run --rm --network host -e DATABASE_URL -e DATASET_PATH=/tmp/catalog.zip \
+            -v "$DATASET_PATH:/tmp/catalog.zip:ro" twiggy:ci npm run db:prepare
+          docker run -d --network host --name twiggy-test -e DATABASE_URL -e BETTER_AUTH_SECRET \
+            -e BETTER_AUTH_URL=http://127.0.0.1:8080 twiggy:ci
+          trap 'docker stop -t 10 twiggy-test' EXIT
+          curl --retry 10 --retry-connrefused --retry-delay 2 -fsS http://127.0.0.1:8080/readyz
+          curl -fsS http://127.0.0.1:8080/ | grep 'id="root"'
+          MCP_URL=http://127.0.0.1:8080/mcp npm run demo:mcp

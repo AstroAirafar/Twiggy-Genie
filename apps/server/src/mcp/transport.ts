@@ -9,6 +9,7 @@ import { commerceServer } from './tools.ts';
 
 export function mcpRoute(db: Database, config: ReturnType<typeof readConfig>, access: Access): RequestHandler {
   const trusted = new Set([new URL(config.BETTER_AUTH_URL || 'http://' + config.HOST + ':' + config.PORT).origin]);
+  for (const origin of config.MCP_ALLOWED_ORIGINS) trusted.add(origin);
   if (!config.BETTER_AUTH_URL) {
     for (const port of [config.PORT, 5173, 6274]) {
       trusted.add('http://localhost:' + port);
@@ -34,7 +35,7 @@ export function mcpRoute(db: Database, config: ReturnType<typeof readConfig>, ac
     const header = req.get('authorization');
     const loopback = ['127.0.0.1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '');
     const owner = (loopback ? access.resolve(header) : undefined)
-      ?? await resolveBearer(db.pool, header, config.EVAL_TOKEN_TTL_SECONDS);
+      ?? await resolveBearer(db.pool, header);
     if (!owner) {
       res.set('WWW-Authenticate', 'Bearer realm="Twiggy Genie"');
       return res.status(401).json({ error: 'Valid evaluation bearer required' });

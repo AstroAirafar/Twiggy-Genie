@@ -1,8 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { resourceRoot } from './resources.ts';
+import { archiveBytes } from './archive.ts';
 import { parse } from 'csv-parse/sync';
 import { strFromU8, unzipSync } from 'fflate';
 import { z } from 'zod';
@@ -10,12 +7,7 @@ import { sampleIntents } from '../evals/intents.ts';
 import cities from '../apps/web/src/cities.json' with { type: 'json' };
 import { sourceRestaurant as restaurant, dishInfo as dish } from '@twiggy/contracts/commerce';
 
-const path = process.env.DATASET_PATH || join(resourceRoot, 'Dataset', '1797832421911-twiggy_genie_v1.zip');
-const archive = readFileSync(path);
-assert.equal(createHash('sha256').update(archive).digest('hex'),
-  'c05d33d4d9099778d618b759b38c6c995690047e83b50cb12ba56ad35ce5c68f',
-  'Expected the original v1 archive');
-const entries = unzipSync(archive);
+const entries = unzipSync(await archiveBytes(process.env));
 function read(name: string) {
   const data = entries['twiggy_genie_v1/' + name];
   assert(data, 'Missing ' + name);

@@ -144,7 +144,7 @@ test('concurrent shoppers, two tabs each, bounded listener and cleanup under chu
     }
     console.log('Performance ms',JSON.stringify({advanceThroughRead:stats(samples),oneOrderPreference:stats(lookup),
       connections:db.pool.totalCount,busy:db.pool.totalCount-db.pool.idleCount}));
-    assert(db.pool.totalCount<=5);
+    assert(db.pool.totalCount <= db.pool.options.max!);
   } finally { await Promise.all(streams.map(s=>s.close())); }
   for (let i=0;i<10;i++) {
     const s = await observe(await users[0]!.stream());

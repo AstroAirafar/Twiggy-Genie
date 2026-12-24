@@ -1,5 +1,5 @@
 import type { Forecast } from './weather.ts';
-import { Router, type Request, type Response } from 'express';
+import { Router, type Request, type Response, type RequestHandler } from 'express';
 import { z } from 'zod';
 import { transaction, type Database } from '@twiggy/db';
 import { cartResult } from '@twiggy/contracts/commerce';
@@ -15,7 +15,8 @@ import type { Provider } from './model.ts';
 type Row = ThreadInfo & { state: State };
 type Identity = Pick<ReturnType<typeof createAuth>, 'identify' | 'origins'>;
 
-export function genieRoutes(db: Database, { identify, origins }: Identity, access: Access, provider: Provider, forecast?:Forecast) {
+export function genieRoutes(db: Database, { identify, origins }: Identity, access: Access, provider: Provider, forecast?:Forecast,
+  inference:RequestHandler=(_req,_res,next)=>next()) {
   const router = Router();
   router.use(async (req, res, next) => {
     const origin = req.get('origin');
@@ -68,7 +69,7 @@ export function genieRoutes(db: Database, { identify, origins }: Identity, acces
     res.json(visible(row,row.state,turns));
   });
 
-  router.post('/:id', async (req, res) => {
+  router.post('/:id', inference, async (req, res) => {
     const input = turnInput.safeParse(req.body);
     if (!input.success) return res.status(400).json({ message: 'Check the message or action.' });
     const loaded = await load(req,res);

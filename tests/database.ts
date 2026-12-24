@@ -20,7 +20,7 @@ export function testDatabase(connection: string) {
       await admin.query('CREATE DATABASE ' + name + ' TEMPLATE template0');
       created = true;
       assert.equal((await db.pool.query('SELECT current_database() AS name')).rows[0].name, name);
-      assert.equal((await migrate(db)).length, 6);
+      assert.equal((await migrate(db)).length, 7);
       await seedCatalog(db);
     },
     async dispose() {

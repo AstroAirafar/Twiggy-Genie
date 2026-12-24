@@ -3,9 +3,11 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { transaction, type Database } from './index.ts';
 
-export async function migrate(db: Database) {
-  const directory = join(import.meta.dirname, '../migrations');
+export async function migrate(db: Database, directory = join(import.meta.dirname, '../migrations')) {
   const files = readdirSync(directory).filter(f => f.endsWith('.sql')).sort();
+  if (files.length < 7 || files.some((f,i) => !f.startsWith(String(i+1).padStart(3,'0') + '_'))) {
+    throw new Error('Missing migration files');
+  }
   return transaction(db.pool, async client => {
     await client.query("SELECT pg_advisory_xact_lock(hashtext('twiggy.migrate'))");
     await client.query(`CREATE TABLE IF NOT EXISTS schema_migrations (

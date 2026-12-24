@@ -4,7 +4,7 @@ import { discover } from '../genie/suggestions.ts';
 import type {Forecast} from '../genie/weather.ts';
 import {delivered} from './preferences.ts';
 import { randomBytes,createHash } from 'node:crypto';
-import { Router } from 'express';
+import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
 import { transaction,type Connection,type Database } from '@twiggy/db';
 import { type Cart } from '@twiggy/contracts/commerce';
@@ -86,13 +86,13 @@ async function touch(c:Connection,id:string) {
   await c.query(`UPDATE meal_groups SET version=version+1,updated_at=clock_timestamp() WHERE id=$1`,[id]);
   await c.query("SELECT pg_notify('twiggy_group',$1)",[id]);
 }
-async function rotate(c:Connection,id:string) {
+async function rotate(c:Connection,id:string,ttl:number) {
   const token=randomBytes(32).toString('base64url');
-  await c.query(`UPDATE meal_groups SET invite_digest=$2,invite_until=now()+interval '24 hours' WHERE id=$1`,
-    [id,digest(token)]);
+  await c.query(`UPDATE meal_groups SET invite_digest=$2,invite_until=now()+$3::integer*interval '1 second' WHERE id=$1`,
+    [id,digest(token),ttl]);
   return token;
 }
-async function change(c:Connection,ctx:Context,input:Update,step:number) {
+async function change(c:Connection,ctx:Context,input:Update,step:number,ttl:number) {
   const {room,me}=ctx;
   const {id,host,phase}=room;
   const actor=me.actor;
@@ -158,7 +158,7 @@ async function change(c:Connection,ctx:Context,input:Update,step:number) {
       if(result.code==='PLACED') await c.query("UPDATE meal_groups SET phase='placed',order_id=$2 WHERE id=$1",[id,result.order.order_id]);
     } else if(input.action==='rotate') {
       requireThat(phase==='open','Reopen contributions first.');
-      const invite=await rotate(c,id);
+      const invite=await rotate(c,id,ttl);
       return {...await view(c,await authorize(c,id,actor)),invite};
     } else {
       if(input.action==='close') requireThat(phase==='open'&&input.version===room.version,'The group changed. Check contributions again.');
@@ -171,7 +171,8 @@ async function change(c:Connection,ctx:Context,input:Update,step:number) {
   return view(c,await authorize(c,id,actor));
 }
 
-export function groups(db:Database,identity:ReturnType<typeof createAuth>,step:number,provider?:Provider,forecast?:Forecast) {
+export function groups(db:Database,identity:ReturnType<typeof createAuth>,step:number,provider?:Provider,forecast?:Forecast,ttl=86400,
+  inference:RequestHandler=(_req,_res,next)=>next()) {
   const r=Router();
   const subscribe=channel(db,'twiggy_group');
   r.use(async (req,res,next)=>{
@@ -195,7 +196,7 @@ export function groups(db:Database,identity:ReturnType<typeof createAuth>,step:n
       const id=(await c.query('INSERT INTO meal_groups(host,name,spending_limit) VALUES ($1,$2,$3) RETURNING id',
         [actor,name,limit])).rows[0].id;
       await c.query('INSERT INTO group_members(group_id,actor,nickname) VALUES ($1,$2,$3)',[id,actor,nickname]);
-      const invite=await rotate(c,id);
+      const invite=await rotate(c,id,ttl);
       return {...await view(c,await authorize(c,id,actor)),invite};
     }));
   });
@@ -224,7 +225,7 @@ export function groups(db:Database,identity:ReturnType<typeof createAuth>,step:n
     view(c,await authorize(c,res.locals.id,res.locals.actor)))));
   r.post('/:id',async (req,res)=>{
     const input=updateGroup.parse(req.body);
-    res.json(await transaction(db.pool,async c=>change(c,await authorize(c,res.locals.id,res.locals.actor,true),input,step)));
+    res.json(await transaction(db.pool,async c=>change(c,await authorize(c,res.locals.id,res.locals.actor,true),input,step,ttl)));
   });
   r.post('/:id/cancel-order',async (_req,res)=>{
     const {actor,id}=res.locals;
@@ -233,7 +234,7 @@ export function groups(db:Database,identity:ReturnType<typeof createAuth>,step:n
     await cancelOrder(db,actor,room.order_id);
     res.json(await transaction(db.pool,async c=>view(c,await authorize(c,id,actor))));
   });
-  r.post('/:id/suggest',async(req,res)=>{
+  r.post('/:id/suggest',inference,async(req,res)=>{
     const {actor,id}=res.locals;
     const {room}=await transaction(db.pool,c=>authorize(c,id,actor));
     requireThat(provider && room.phase==='open','Suggestions unavailable.');

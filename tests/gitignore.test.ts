@@ -8,6 +8,7 @@ test('Git excludes local secrets and evidence while keeping public files visible
   if (!existsSync('.git')) return t.skip('Source archive without a Git checkout');
   const privatePaths = [
     ...['pem','key','p12','pfx','jks','keystore','ppk','crt','cer'].map(ext => 'local/client.' + ext),
+    'voice.wav', 'guest.mp3', 'export.sql', 'publish-approved.json', 'invite.json', 'private.har',
     '.ssh/private', 'id_rsa', 'keys/id_dsa', 'id_ecdsa', 'id_ecdsa_sk', 'id_ed25519', 'id_ed25519_sk',
     'application_default_credentials.json', 'service-account.json', 'test-service-account-prod.json',
     'service_account_1.json', 'tmp/project_service_account.json', 'credentials.json', 'client_secret_web.json',

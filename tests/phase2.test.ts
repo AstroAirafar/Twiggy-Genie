@@ -110,7 +110,7 @@ test('signup, duplicate, wrong password, persisted session, logout and login', a
   const next = await me(await login(alice, false));
   assert.equal(next.id, identity.id);
   assert.equal(next.profile?.budget, 500);
-  await assert.rejects(issueBearer(db.pool, next.id), /Evaluation identity required/);
+  await assert.rejects(issueBearer(db.pool, next.id, 60), /Evaluation identity required/);
 });
 
 test('two simultaneous accounts can only read and edit their own profile', async () => {
@@ -139,8 +139,8 @@ test('identical anonymous evaluation requests create independent users and token
   assert.notEqual(one.id, two.id);
   assert.equal(one.kind, 'evaluation');
   assert.equal(one.user, null);
-  assert.equal(await resolveBearer(db.pool, a, config.EVAL_TOKEN_TTL_SECONDS), one.id);
-  assert.equal(await resolveBearer(db.pool, b, config.EVAL_TOKEN_TTL_SECONDS), two.id);
+  assert.equal(await resolveBearer(db.pool, a), one.id);
+  assert.equal(await resolveBearer(db.pool, b), two.id);
   const center = await db.pool.query('SELECT avg(lat) AS lat, avg(lng) AS lng FROM restaurants WHERE city=$1', [example.city]);
   assert.deepEqual(one.profile, { ...example, ...center.rows[0], address: null, version: 1, estimated: true });
   await api('profile', { ...example, allergens: [], budget: 0 }, a);

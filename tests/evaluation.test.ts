@@ -101,7 +101,7 @@ test('isolated sessions, adversarial grading and report recovery via a local HTT
     }
     await t.test('the runner starts an independent attempt after earlier credentials expire',async ()=>{
       const expired=await local.db.pool.query(
-        "UPDATE bearer_tokens SET created_at=now()-$1::int*interval '1 second'",[config.EVAL_TOKEN_TTL_SECONDS]);
+        "UPDATE bearer_tokens SET expires_at=now()-$1::int*interval '1 second'",[config.EVAL_TOKEN_TTL_SECONDS]);
       assert.equal(expired.rowCount,4);
       const fresh=trial(1);
       await app.play(fresh,()=>{});

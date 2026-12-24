@@ -114,3 +114,17 @@ verification-results/
 screenshots/
 *.screenshot.png
 logs/
+
+# Loose audio, local exports and release evidence
+*.wav
+*.mp3
+*.m4a
+*.ogg
+*.webm
+*.har
+*.sql
+!packages/db/migrations/*.sql
+publish-approved.json
+invite.json
+usage.json
+*.transcript.txt
